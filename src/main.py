@@ -9,7 +9,7 @@ from src.cli.prompts import (
     formatear_presupuesto,
     pedir_frase,
 )
-from src.exceptions import Destino3Error
+from src.exceptions import CuotaIAError, Destino3Error
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +121,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
 
         resultado = OrquestadorIntegracion().buscar(espec)
+    except CuotaIAError as error:
+        print(f"\n{error.detalle}")
+        return 1
     except (ValueError, Destino3Error) as error:
         logger.error("%s", error)
         return 1
