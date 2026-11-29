@@ -26,13 +26,13 @@ class Destino:
         """Devuelve ``(latitud, longitud)`` del centro de la ciudad si ambas están presentes."""
         if self.latitud is None or self.longitud is None:
             return None
-        return (float(self.latitud), float(self.longitud))
+        return float(self.latitud), float(self.longitud)
 
     def coordenadas_referencia(self) -> tuple[float, float] | None:
         """Devuelve ``(latitud, longitud)`` del punto de referencia si ambas están presentes."""
         if self.latitud_ref is None or self.longitud_ref is None:
             return None
-        return (float(self.latitud_ref), float(self.longitud_ref))
+        return float(self.latitud_ref), float(self.longitud_ref)
 
     def tiene_referencia(self) -> bool:
         return self.coordenadas_referencia() is not None
