@@ -10,6 +10,14 @@ def _leer_variable(nombre: str, defecto: str = "") -> str:
     return valor
 
 
+def _leer_lista(nombre: str, defecto: tuple[str, ...]) -> tuple[str, ...]:
+    valor = os.getenv(nombre)
+    if valor is None or valor.strip() == "":
+        return defecto
+    elementos = tuple(parte.strip() for parte in valor.split(",") if parte.strip())
+    return elementos or defecto
+
+
 # Nunca registrar credenciales.
 SERPAPI_KEY = _leer_variable("SERPAPI_KEY")
 GEMINI_API_KEY = _leer_variable("GEMINI_API_KEY")
@@ -25,9 +33,19 @@ SERPAPI_MAX_REINTENTOS = 3
 SERPAPI_BACKOFF_BASE = 0.5
 
 GEMINI_MODELO = "gemini-3.6-flash"
+# Si el modelo principal agota su cuota (429), se alterna con estos en orden.
+# Configurable en .env con una lista separada por comas.
+GEMINI_MODELOS_FALLBACK = _leer_lista(
+    "GEMINI_MODELOS_FALLBACK", ("gemini-3.5-flash-lite",)
+)
 GEMINI_TIMEOUT = 60.0
 GEMINI_MAX_REINTENTOS = 3
-GEMINI_BACKOFF_BASE = 1.0
+GEMINI_BACKOFF_BASE = 2.0
+GEMINI_BACKOFF_MAX = 30.0
+# Espera máxima que una sola llamada puede acumular reintentando (segundos).
+GEMINI_ESPERA_MAXIMA = 120.0
+# Porcentaje de espera extra aleatorio cuando la API pide un retryDelay.
+GEMINI_JITTER = 0.2
 GEMINI_TEMPERATURA = 0.2
 
 MAX_CANDIDATOS_IA = 10
