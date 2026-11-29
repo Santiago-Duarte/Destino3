@@ -184,7 +184,13 @@ test/            pruebas unitarias y de integración
 Los valores de proveedores y comportamiento están en `src/config/settings.py`:
 
 - `SERPAPI_*`: timeout, páginas, resultados, rate limit y reintentos.
-- `GEMINI_*`: modelo, timeout, reintentos, backoff y temperatura.
+- `GEMINI_*`: modelo, timeout, reintentos, backoff, espera máxima y temperatura.
+  - `GEMINI_MODELOS_FALLBACK` (en `.env`, separado por comas): modelos a los que
+    se cambia si el principal agota su cuota (429). Por defecto
+    `gemini-3.5-flash-lite`.
+  - `GEMINI_ESPERA_MAXIMA`: segundos que una llamada puede esperar reintentando
+    (por defecto 120). Si el `retryDelay` que pide la API supera ese presupuesto,
+    se corta con un mensaje claro en vez de seguir esperando.
 - `NOMINATIM_*`: URL, timeout, rate limit y `User-Agent` para la geocodificación.
 - `MAX_CANDIDATOS_IA`, `TOP_RESULTADOS`, `SCORE_CUMPLIMIENTO_MINIMO`.
 - `ANALISIS_VERSION`: súbelo cuando cambie el prompt de análisis para
@@ -198,4 +204,7 @@ Los valores de proveedores y comportamiento están en `src/config/settings.py`:
 - La distancia se mide desde el punto de referencia geocodificado (centro de la ciudad,
   estación de metro, aeropuerto, etc.); si Nominatim no resuelve el punto concreto,
   se usa el centro como fallback.
+- Si Gemini agota su cuota (429), se reintenta respetando el `retryDelay` que pide la
+  API y alternando con los modelos de respaldo, hasta ~2 minutos por llamada. Si la
+  interpretación de la frase no se recupera, la búsqueda se detiene con un mensaje claro.
 - No hay migraciones automáticas ni servicio web; el uso actual es CLI.
