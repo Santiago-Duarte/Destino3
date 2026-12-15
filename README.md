@@ -187,17 +187,29 @@ mypy src
 
 ## Estructura
 
+El proyecto sigue una arquitectura hexagonal (puertos y adaptadores). La regla
+de dependencias es `presentacion -> aplicacion -> dominio`; `infraestructura`
+implementa los puertos y solo `main.py` conoce las implementaciones concretas.
+
 ```text
 src/
-  config/        settings y conexión a PostgreSQL
-  models/        modelos de dominio y contratos Pydantic para Gemini
-  repositories/  acceso a datos y transacciones
-  services/      SerpAPI, Gemini, interpretación y evaluación
-  orchestrator/  flujo completo de búsqueda
-  main.py        CLI
-sql/             esquema, creación de bases y migraciones
-test/            pruebas unitarias y de integración
+  dominio/         entidades, objetos de valor, servicios y excepciones puros
+  aplicacion/      puertos (entrada/salida), DTOs y casos de uso
+  infraestructura/ adaptadores: PostgreSQL, SerpAPI, Gemini, Nominatim, reloj
+                   y el contenedor de composición
+  presentacion/    frontera de la CLI
+  main.py          composition root y arranque
+  config/          settings y conexión a PostgreSQL (legacy)
+  models/          modelos legacy + contratos Pydantic para Gemini (fachada)
+  repositories/    acceso a datos y transacciones (adaptado por infraestructura)
+  services/        SerpAPI, Gemini, interpretación y evaluación (adaptado)
+  orchestrator/    fachada transitoria sobre el caso de uso
+sql/               esquema, creación de bases y migraciones
+test/              dominio, aplicacion, infraestructura, presentacion, integracion
 ```
+
+`test/arquitectura/` vigila que `dominio/` no importe frameworks ni `src.config`
+y que `aplicacion/` no importe infraestructura.
 
 ## Configuración
 

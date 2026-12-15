@@ -113,6 +113,29 @@ Soporte de las fases anteriores; no aporta features visibles pero habilita el re
 
 ---
 
+## Refactor a arquitectura hexagonal — implementado
+
+Migración incremental del monolito a puertos y adaptadores, sin cambiar el
+comportamiento observable (tests de caracterización y golden de CLI).
+
+| Fase | Entregable |
+|---|---|
+| 0 | Esqueleto de carpetas, test de reglas de dependencia y golden de CLI |
+| 1 | Dominio puro: entidades, objetos de valor, servicios y excepciones sin Pydantic ni `settings` |
+| 2 | Puertos, DTOs y caso de uso `BuscarHospedajes`; `aplicacion/` no importa infraestructura |
+| 3 | Adaptadores PostgreSQL, SerpAPI, Gemini y Nominatim; contenedor de composición |
+| 4 | `main.py` como composition root; presentación como frontera de la CLI |
+| 5 | Tests en espejo por capa, documentación y gate de CI |
+
+Reglas que se mantienen:
+
+- `dominio/` no importa frameworks, SDKs, drivers, `os` ni `src.config`.
+- `aplicacion/` solo conoce dominio y sus propios puertos.
+- `infraestructura/` traduce entre el dominio y los modelos legacy (mapeadores).
+- `main.py` es el único punto que instancia adaptadores concretos.
+
+---
+
 ## Decisiones tomadas
 
 | Tema | Decisión |

@@ -5,9 +5,9 @@ from src.cli.prompts import (
     ejecutar_conversacion,
     pedir_frase,
 )
-from src.cli.salida import imprimir_resultado
 from src.conversacion.motor import MotorConversacion
 from src.exceptions import CuotaIAError, Destino3Error
+from src.presentacion.cli import imprimir_resultado
 
 logger = logging.getLogger(__name__)
 
