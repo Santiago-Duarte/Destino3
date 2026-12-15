@@ -85,7 +85,14 @@ def clasificar_por_precio(hospedajes: list, presupuesto: Presupuesto | None, noc
                 resultado.cumplen.append(hospedaje)
             continue
 
-        estado = presupuesto.cumple(precio_de(hospedaje), noches)
+        try:
+            precio = precio_de(hospedaje)
+        except ValueError:
+            # Hay tarifa pero sin moneda: no es comparable con el presupuesto.
+            resultado.sin_precio.append(hospedaje)
+            continue
+
+        estado = presupuesto.cumple(precio, noches)
         if estado == CumplePresupuesto.CUMPLE:
             resultado.cumplen.append(hospedaje)
         elif estado == CumplePresupuesto.DESCONOCIDO:

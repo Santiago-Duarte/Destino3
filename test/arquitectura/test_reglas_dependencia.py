@@ -91,3 +91,40 @@ def test_dominio_no_importa_modulos_prohibidos(archivos_dominio: list[Path]) -> 
 def test_dominio_es_importable_sin_env() -> None:
     """Cargar el paquete `dominio` no debe requerir variables de entorno ni .env."""
     importlib.import_module("src.dominio")
+
+
+# La aplicación puede usar dominio y sus propios puertos, pero no implementaciones
+# concretas de infraestructura ni frameworks externos.
+_MODULOS_PROHIBIDOS_APLICACION = {
+    "pydantic",
+    "requests",
+    "psycopg2",
+    "google",
+    "dotenv",
+    "src.config",
+    "src.infraestructura",
+    "src.presentacion",
+    "src.services",
+    "src.repositories",
+    "src.orchestrator",
+}
+
+
+@pytest.fixture(scope="module")
+def archivos_aplicacion() -> list[Path]:
+    return sorted((RAIZ_SRC / "aplicacion").rglob("*.py"))
+
+
+def test_aplicacion_no_importa_infraestructura(archivos_aplicacion: list[Path]) -> None:
+    """`aplicacion/` solo depende de dominio y de sus puertos."""
+    violaciones: list[str] = []
+    for archivo in archivos_aplicacion:
+        if archivo.name == "__init__.py":
+            continue
+        for modulo in _modulos_importados(archivo):
+            prohibido = _empieza_con_alguno(modulo, _MODULOS_PROHIBIDOS_APLICACION)
+            if prohibido is not None:
+                violaciones.append(
+                    f"{archivo.relative_to(RAIZ_SRC)} importa '{modulo}' (prohibido: {prohibido})"
+                )
+    assert not violaciones, "Aplicación con dependencias prohibidas:\n" + "\n".join(violaciones)
