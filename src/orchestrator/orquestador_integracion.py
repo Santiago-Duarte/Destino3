@@ -2,6 +2,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
+from typing import Any, cast
 
 from src.config import settings
 from src.exceptions import LoteIAError
@@ -108,6 +109,7 @@ class OrquestadorIntegracion:
             geocodificar_punto: Callable[
                 [str, str, str], tuple[float, float] | None
             ] = geocodificar_punto,
+            caso_de_uso: object | None = None,
     ) -> None:
         self._buscar_hospedajes = buscar_hospedajes
         self._hospedajes_repo = hospedajes_repo
@@ -116,8 +118,22 @@ class OrquestadorIntegracion:
         self._destino_repo = destino_repo
         self._geocodificar = geocodificar
         self._geocodificar_punto = geocodificar_punto
+        # Fachada transitoria: cuando se inyecta el caso de uso hexagonal,
+        # ``buscar`` delega en él y no ejecuta el flujo legacy.
+        self._caso_de_uso = caso_de_uso
 
     def buscar(self, espec: EspecificacionBusqueda) -> ResultadoBusqueda:
+        if self._caso_de_uso is not None:
+            from src.infraestructura.persistencia.postgres.mapeadores import (
+                criterios_desde_especificacion,
+            )
+
+            caso_de_uso = cast(Any, self._caso_de_uso)
+            return cast(
+                "ResultadoBusqueda",
+                caso_de_uso.buscar(criterios_desde_especificacion(espec)),
+            )
+
         hospedajes = self._buscar_hospedajes(espec)
         if not hospedajes:
             return ResultadoBusqueda(espec, [])

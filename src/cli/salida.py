@@ -1,5 +1,6 @@
 """Impresión del resultado de la búsqueda en la terminal."""
 
+from src.config import settings
 from src.conversacion.presentacion import (
     formatear_distancia,
     formatear_fechas,
@@ -7,6 +8,7 @@ from src.conversacion.presentacion import (
     formatear_precio,
     formatear_presupuesto,
 )
+from src.dominio.servicios.ranking import seleccionar_mejores
 
 NOTA_PRECIO_REFERENCIAL = (
     "Los precios son referenciales; el cobro final puede variar por la tasa "
@@ -66,7 +68,12 @@ def imprimir_resultado(resultado) -> None:
         _imprimir_sin_precio(resultado)
         return
 
-    mejores = resultado.mejores()
+    mejores = seleccionar_mejores(
+        resultado.candidatos,
+        tiene_preferencias=resultado.especificacion.tiene_preferencias(),
+        top=settings.TOP_RESULTADOS,
+        score_minimo=settings.SCORE_CUMPLIMIENTO_MINIMO,
+    )
     if mejores:
         print(f"\nTOP {len(mejores)} de {len(resultado.candidatos)} candidatos\n")
         lista = mejores

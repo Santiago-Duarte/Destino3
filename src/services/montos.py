@@ -10,8 +10,14 @@ from src.models.tipos import MONEDAS_SIN_DECIMALES, SIMBOLOS_MONEDA
 
 # --------- Formato de dinero para consola (convención es-CO) ----------
 
-def formatear_monto(valor: Decimal | float | int, moneda: str) -> str:
-    """Formatea dinero en convención es-CO, sin inventar decimales."""
+def formatear_monto(valor: Decimal | float | int, moneda: str | object) -> str:
+    """Formatea dinero en convención es-CO, sin inventar decimales.
+
+    Acepta tanto un código ISO (``"USD"``) como un objeto de dominio con
+    atributo ``codigo`` (``Moneda``).
+    """
+    codigo = getattr(moneda, "codigo", moneda)
+    moneda = str(codigo)
     numero = Decimal(str(valor))
     decimales = 0 if moneda in MONEDAS_SIN_DECIMALES else 2
     cuantizado = numero.quantize(

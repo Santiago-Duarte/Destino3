@@ -26,6 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     if frase is None:
         return 1
 
+    from src.infraestructura.configuracion.contenedor import construir_contenedor
     from src.orchestrator.orquestador_integracion import OrquestadorIntegracion
     from src.services.interpretador_ia import InterpretadorIA
 
@@ -36,7 +37,10 @@ def main(argv: list[str] | None = None) -> int:
         if espec is None:
             return 1
 
-        resultado = OrquestadorIntegracion().buscar(espec)
+        contenedor = construir_contenedor()
+        resultado = OrquestadorIntegracion(
+            caso_de_uso=contenedor.buscar_hospedajes
+        ).buscar(espec)
     except CuotaIAError as error:
         print(f"\n{error.detalle}")
         return 1
