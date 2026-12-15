@@ -1,12 +1,10 @@
 import unittest
 from datetime import date, timedelta
 
-from src.cli.fechas import (
-    MAX_DIAS_ANTELACION,
-    MAX_NOCHES,
+from src.config import settings
+from src.conversacion.fechas import (
     error_de_fechas,
     formatear_fecha,
-    parsear_fecha,
     proximo_fin_de_semana,
     validar_entrada,
     validar_estancia,
@@ -47,46 +45,13 @@ class TestProximoFinDeSemana(unittest.TestCase):
         self.assertEqual(salida, date(2026, 12, 6))
 
 
-class TestParsearFecha(unittest.TestCase):
-
-    def test_acepta_dia_y_mes_del_ano_actual(self):
-        self.assertEqual(parsear_fecha("12/12", HOY), date(2026, 12, 12))
-
-    def test_dia_y_mes_pasado_usa_el_ano_siguiente(self):
-        self.assertEqual(parsear_fecha("12/01", HOY), date(2027, 1, 12))
-
-    def test_acepta_dia_mes_y_ano(self):
-        self.assertEqual(parsear_fecha("12/12/2027", HOY), date(2027, 12, 12))
-
-    def test_acepta_formato_iso(self):
-        self.assertEqual(parsear_fecha("2027-01-05", HOY), date(2027, 1, 5))
-
-    def test_rechaza_fechas_imposibles_y_texto(self):
-        for texto in ("31/02", "abc", "", "   "):
-            with self.subTest(texto=texto):
-                self.assertIsNone(parsear_fecha(texto, HOY))
-
-    def test_rechaza_el_29_de_febrero_en_ano_no_bisiesto(self):
-        self.assertIsNone(parsear_fecha("29/02/2027", HOY))
-
-    def test_29_feb_sin_ano_usa_el_proximo_bisiesto(self):
-        """Si hoy no es bisiesto, 29/02 salta al siguiente año bisiesto."""
-        hoy_no_bisiesto = date(2026, 1, 1)  # 2026 no es bisiesto
-        self.assertEqual(parsear_fecha("29/02", hoy_no_bisiesto), date(2028, 2, 29))
-
-    def test_29_feb_sin_ano_en_ano_bisiesto_usa_este_ano(self):
-        """Si hoy es bisiesto y la fecha ya pasó, usa este año."""
-        hoy_bisiesto = date(2028, 1, 1)
-        self.assertEqual(parsear_fecha("29/02", hoy_bisiesto), date(2028, 2, 29))
-
-
 class TestValidaciones(unittest.TestCase):
 
     def test_entrada_en_el_pasado(self):
         self.assertIsNotNone(validar_entrada(HOY - timedelta(days=1), HOY))
 
     def test_entrada_demasiado_lejana(self):
-        lejana = HOY + timedelta(days=MAX_DIAS_ANTELACION + 1)
+        lejana = HOY + timedelta(days=settings.MAX_DIAS_ANTELACION + 1)
 
         self.assertIsNotNone(validar_entrada(lejana, HOY))
 
@@ -103,7 +68,10 @@ class TestValidaciones(unittest.TestCase):
         entrada = HOY + timedelta(days=10)
 
         self.assertIsNotNone(
-            validar_estancia(entrada, entrada + timedelta(days=MAX_NOCHES + 1))
+            validar_estancia(
+                entrada,
+                entrada + timedelta(days=settings.MAX_NOCHES + 1),
+            )
         )
 
     def test_estancia_valida(self):
@@ -132,5 +100,3 @@ class TestFormatearFecha(unittest.TestCase):
 
     def test_incluye_dia_semana_y_dia_mes(self):
         self.assertEqual(formatear_fecha(date(2026, 11, 27)), "vie 27/11")
-
-

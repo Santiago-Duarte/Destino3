@@ -29,7 +29,8 @@ class TestIntegracionFlujoCompleto(BaseDBTestCase):
         self.espec = EspecificacionBusqueda(
             ciudad=self.ciudad,
             pais="Colombia",
-            presupuesto_max_noche=100,
+            presupuesto_monto=100,
+            moneda="USD",
             preferencias="cerca del metro",
         )
 

@@ -12,19 +12,27 @@ from src.models.analisis_ia import (
 from src.models.busqueda import EspecificacionBusqueda
 from src.models.destino import Destino
 from src.models.hospedaje import Hospedaje
-from src.orchestrator.orquestador_integracion import OrquestadorIntegracion
+from src.orchestrator.orquestador_integracion import (
+    Candidato,
+    OrquestadorIntegracion,
+    rankear_candidatos,
+)
 
 
 def crear_hospedaje(
         nombre: str,
         latitud: float | None = 6.2500,
         longitud: float | None = -75.5800,
+        precio_noche: float | None = 50,
+        precio_total: float | None = None,
+        calificacion: float | None = 4.5,
 ) -> Hospedaje:
     return Hospedaje(
         nombre=nombre,
         tipo="hotel",
-        precio_noche=50,
-        calificacion=4.5,
+        precio_noche=precio_noche,
+        precio_total=precio_total,
+        calificacion=calificacion,
         direccion="Calle 1",
         url_reserva="https://hotel.example",
         destino_id=1,
@@ -64,7 +72,8 @@ class TestBuscar(unittest.TestCase):
         self.espec = EspecificacionBusqueda(
             ciudad="Medellin",
             pais="Colombia",
-            presupuesto_max_noche=100,
+            presupuesto_monto=100,
+            moneda="USD",
             preferencias="cerca del metro",
         )
         self.buscar = Mock(return_value=[crear_hospedaje("Hotel A"), crear_hospedaje("Hotel B")])
@@ -196,12 +205,80 @@ class TestBuscar(unittest.TestCase):
 
         # Presupuesto muy bajo: ninguno de los dos hoteles (50/60) pasa el filtro.
         espec_ajena = EspecificacionBusqueda(
-            ciudad="Medellin", pais="Colombia", presupuesto_max_noche=10
+            ciudad="Medellin",
+            pais="Colombia",
+            presupuesto_monto=10,
+            moneda="USD",
         )
         resultado = self.orquestador.buscar(espec_ajena)
 
         self.assertEqual(resultado.candidatos, [])
         self.assertEqual(resultado.mejores(), [])
+        self.assertEqual(resultado.sin_precio, [])
+        self.assertEqual(resultado.descartados_por_filtros, 2)
+
+    def test_hoteles_sin_tarifa_se_listan_aparte_y_no_van_a_la_ia(self):
+        self.buscar.return_value = [
+            crear_hospedaje("Hotel A", precio_noche=50),
+            crear_hospedaje("Hotel B", precio_noche=None),
+        ]
+        self.analisis_repo.guardar_lote.return_value = [201]
+
+        resultado = self.orquestador.buscar(self.espec)
+
+        self.assertEqual(
+            [candidato.hospedaje.nombre for candidato in resultado.candidatos],
+            ["Hotel A"],
+        )
+        self.assertEqual(
+            [hospedaje.nombre for hospedaje in resultado.sin_precio],
+            ["Hotel B"],
+        )
+        self.assertEqual(resultado.sin_precio_omitidos, 0)
+        self.assertEqual(
+            [hospedaje.nombre for hospedaje in
+             self.evaluador.analizar.call_args.args[0]],
+            ["Hotel A"],
+        )
+
+    def test_sin_tarifa_se_persiste_pero_se_recorta_en_pantalla(self):
+        self.buscar.return_value = [
+            crear_hospedaje(f"Hotel {indice}", precio_noche=None,
+                            calificacion=4.0 + indice / 100)
+            for indice in range(12)
+        ]
+        self.hospedajes_repo.guardar_lote.return_value = list(range(1, 13))
+
+        resultado = self.orquestador.buscar(self.espec)
+
+        self.assertEqual(resultado.candidatos, [])
+        self.assertEqual(len(resultado.sin_precio), 10)
+        self.assertEqual(resultado.sin_precio_omitidos, 2)
+        # Se persisten todos los que sobrevivieron, no solo los mostrados.
+        self.assertEqual(
+            len(self.hospedajes_repo.guardar_lote.call_args.args[0]), 12
+        )
+        self.assertEqual(resultado.sin_precio[0].nombre, "Hotel 11")
+
+    def test_rankear_desempata_por_precio_total_mas_bajo(self):
+        barato = Candidato(
+            hospedaje=crear_hospedaje("Barato", precio_noche=100,
+                                      precio_total=180),
+            score_calidad=8,
+            score_cumplimiento=9,
+        )
+        caro = Candidato(
+            hospedaje=crear_hospedaje("Caro", precio_noche=100,
+                                      precio_total=240),
+            score_calidad=8,
+            score_cumplimiento=9,
+        )
+
+        self.assertEqual(
+            [candidato.hospedaje.nombre for candidato in
+             rankear_candidatos([caro, barato])],
+            ["Barato", "Caro"],
+        )
 
     def test_score_cumplimiento_igual_a_umbral_entra_al_top(self):
         """Score igual al mínimo (7) entra cuando no hay requisitos cumplidos."""
@@ -285,7 +362,8 @@ class TestDistancias(unittest.TestCase):
         self.espec = EspecificacionBusqueda(
             ciudad="Medellin",
             pais="Colombia",
-            presupuesto_max_noche=100,
+            presupuesto_monto=100,
+            moneda="USD",
         )
         self.hotel_cerca = crear_hospedaje(
             "Hotel cerca", latitud=6.2442, longitud=-75.5812
@@ -353,6 +431,7 @@ class TestDistancias(unittest.TestCase):
         self.assertIsNone(resultado.candidatos[0].hospedaje.distancia_km)
 
     def test_filtro_de_distancia_excluye_hoteles_lejanos(self):
+        self.hospedajes_repo.guardar_lote.return_value = [101]
         espec = self.espec.model_copy(update={"max_distancia_km": 1.0})
 
         resultado = self._orquestador().buscar(espec)

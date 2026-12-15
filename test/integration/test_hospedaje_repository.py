@@ -55,6 +55,56 @@ class TestHospedajeRepository(BaseDBTestCase):
 
         self.assertEqual(hospedajes[0].coordenadas(), (6.2442, -75.5812))
 
+    def test_guardar_y_obtener_campos_de_filtros(self):
+        destino_id = self.crear_destino(ciudad=_ciudad_unica())
+        self.crear_hospedaje(
+            destino_id,
+            estrellas=4,
+            desayuno_incluido=True,
+            tipo_detallado="resort",
+            reviews=321,
+        )
+
+        hospedajes = self.hospedaje_repo.obtener_por_destino(destino_id)
+
+        self.assertEqual(len(hospedajes), 1)
+        hospedaje = hospedajes[0]
+        self.assertEqual(hospedaje.estrellas, 4)
+        self.assertTrue(hospedaje.desayuno_incluido)
+        self.assertEqual(hospedaje.tipo_detallado.value, "resort")
+        self.assertEqual(hospedaje.reviews, 321)
+
+    def test_upsert_conserva_campos_de_filtros_si_la_nueva_busqueda_no_los_trae(self):
+        destino_id = self.crear_destino(ciudad=_ciudad_unica())
+        google_place_id = f"ChIJ-filtros-{uuid.uuid4().hex}"
+        self.crear_hospedaje(
+            destino_id,
+            google_place_id=google_place_id,
+            estrellas=5,
+            desayuno_incluido=True,
+            tipo_detallado="hotel",
+            reviews=100,
+        )
+
+        self.hospedaje_repo.guardar_lote([
+            Hospedaje(
+                nombre="Hotel sin metadatos",
+                tipo="hotel",
+                precio_noche=90,
+                calificacion=4.1,
+                direccion="Calle 2",
+                url_reserva="https://www.hotel2.com",
+                destino_id=destino_id,
+                google_place_id=google_place_id,
+            )
+        ])
+
+        persistido = self.hospedaje_repo.obtener_por_destino(destino_id)[0]
+        self.assertEqual(persistido.estrellas, 5)
+        self.assertTrue(persistido.desayuno_incluido)
+        self.assertEqual(persistido.tipo_detallado.value, "hotel")
+        self.assertEqual(persistido.reviews, 100)
+
     def test_upsert_sin_coordenadas_conserva_las_existentes(self):
         destino_id = self.crear_destino(ciudad=_ciudad_unica())
         google_place_id = f"ChIJ-coords-{uuid.uuid4().hex}"

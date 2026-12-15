@@ -7,11 +7,9 @@ reales: sirven para comparar y ordenar, no para prometer un trayecto exacto.
 
 from math import atan2, cos, radians, sin, sqrt
 
-RADIO_TIERRA_KM = 6371.0
+from src.config import settings
 
-VELOCIDAD_AUTO_KMH = 30.0
-VELOCIDAD_TRANSIT_KMH = 20.0
-VELOCIDAD_CAMINANDO_KMH = 5.0
+RADIO_TIERRA_KM = 6371.0
 
 
 def distancia_haversine(
@@ -44,11 +42,14 @@ def estimar_tiempo_minutos(distancia_km: float, modo: str = "auto") -> int:
     (5 km/h). Cualquier otro valor usa ``auto``.
     """
     velocidades = {
-        "auto": VELOCIDAD_AUTO_KMH,
-        "transit": VELOCIDAD_TRANSIT_KMH,
-        "walking": VELOCIDAD_CAMINANDO_KMH,
+        "auto": settings.VELOCIDAD_AUTO_KMH,
+        "transit": settings.VELOCIDAD_TRANSIT_KMH,
+        "walking": settings.VELOCIDAD_CAMINANDO_KMH,
     }
-    return _minutos(distancia_km, velocidades.get(modo, VELOCIDAD_AUTO_KMH))
+    return _minutos(
+        distancia_km,
+        velocidades.get(modo, settings.VELOCIDAD_AUTO_KMH),
+    )
 
 
 def aplicar_distancias(

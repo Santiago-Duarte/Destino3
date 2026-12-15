@@ -6,7 +6,7 @@ from src.exceptions.LoteIAError import LoteIAError
 from src.models.analisis import Analisis
 from src.models.busqueda import EspecificacionBusqueda
 from src.models.hospedaje import Hospedaje
-from src.services.evaluador_ia import EvaluadorIA, preseleccionar_candidatos
+from src.services.evaluador_ia import EvaluadorIA
 
 RUTA_FIXTURES = Path(__file__).parent.parent / "fixtures"
 
@@ -34,115 +34,6 @@ def candidatos():
         crear_hospedaje("Hotel B", 60, 4.0, id=2),
         crear_hospedaje("Hotel C", 70, 3.5, id=3),
     ]
-
-
-class TestPreseleccionarCandidatos(unittest.TestCase):
-
-    def test_preseleccionar_candidatos_con_lista_vacia(self):
-        resultado = preseleccionar_candidatos([], 100)
-        self.assertEqual(resultado, [])
-
-    def test_todos_los_hospedajes_en_el_presupuesto(self):
-        hospedajes = [crear_hospedaje(f"h{i}", 10, 4.0) for i in range(5)]
-
-        resultado = preseleccionar_candidatos(hospedajes, 30)
-        self.assertEqual(len(resultado), 5)
-
-    def test_hospedajes_fuera_presupuesto(self):
-        hospedajes = [crear_hospedaje(f"h{i}", 50, 4.0) for i in range(5)]
-
-        resultado = preseleccionar_candidatos(hospedajes, 30)
-        self.assertEqual(resultado, [])
-
-    def test_menos_de_5_hospedajes(self):
-        hospedajes = [crear_hospedaje(f"h{i}", 10, 4.0) for i in range(3)]
-
-        resultado = preseleccionar_candidatos(hospedajes, 30)
-        self.assertEqual(len(resultado), 3)
-
-    def test_devuelve_como_maximo_diez_hospedajes(self):
-        hospedajes = [crear_hospedaje(f"h{i}", 10, float(i)) for i in range(12)]
-
-        resultado = preseleccionar_candidatos(hospedajes, 30)
-
-        self.assertEqual(len(resultado), 10)
-        self.assertEqual(resultado[0].nombre, "h11")
-        nombres = [h.nombre for h in resultado]
-        self.assertNotIn("h0", nombres)
-        self.assertNotIn("h1", nombres)
-
-    def test_orden_por_calificacion_descendente(self):
-        hospedajes = [
-            crear_hospedaje("h1", 20, 4.5),
-            crear_hospedaje("h2", 15, 5.0),
-            crear_hospedaje("h3", 10, 3.0),
-            crear_hospedaje("h4", 25, 4.5),
-            crear_hospedaje("h5", 12, 5.0),
-        ]
-
-        resultado = preseleccionar_candidatos(hospedajes, 30)
-
-        nombres = [h.nombre for h in resultado]
-        self.assertEqual(nombres, ["h5", "h2", "h1", "h4", "h3"])
-
-    def test_desempate_por_precio_ascendente(self):
-        hospedajes = [
-            crear_hospedaje("h1", 30, 5.0),
-            crear_hospedaje("h2", 10, 5.0),
-            crear_hospedaje("h3", 20, 5.0),
-            crear_hospedaje("h4", 25, 5.0),
-            crear_hospedaje("h5", 15, 5.0),
-        ]
-
-        resultado = preseleccionar_candidatos(hospedajes, 30)
-
-        precios = [h.precio_noche for h in resultado]
-        self.assertEqual(precios, [10, 15, 20, 25, 30])
-
-    def test_filtra_hospedajes_con_precio_none(self):
-        hospedajes = [
-            crear_hospedaje("h1", 10, 5.0),
-            crear_hospedaje("h2", None, 5.0),
-            crear_hospedaje("h3", 20, 4.0),
-        ]
-
-        resultado = preseleccionar_candidatos(hospedajes, 30)
-
-        nombres = [h.nombre for h in resultado]
-        self.assertEqual(nombres, ["h1", "h3"])
-
-    def test_sin_presupuesto_conserva_hoteles_sin_precio_al_final(self):
-        hospedajes = [
-            crear_hospedaje("sin-precio", None, 5.0),
-            crear_hospedaje("caro", 500, 4.0),
-            crear_hospedaje("barato", 50, 4.5),
-        ]
-
-        resultado = preseleccionar_candidatos(hospedajes, None)
-
-        self.assertEqual(
-            [h.nombre for h in resultado],
-            ["sin-precio", "barato", "caro"],
-        )
-
-    def test_calificacion_none_se_trata_como_cero(self):
-        hospedajes = [
-            crear_hospedaje("h1", 10, 5.0),
-            crear_hospedaje("h2", 10, None),
-            crear_hospedaje("h3", 10, 4.0),
-        ]
-
-        resultado = preseleccionar_candidatos(hospedajes, 30)
-
-        nombres = [h.nombre for h in resultado]
-        self.assertEqual(nombres, ["h1", "h3", "h2"])
-
-    def test_precio_igual_al_presupuesto_se_incluye(self):
-        hospedajes = [crear_hospedaje("h1", 30, 4.0)]
-
-        resultado = preseleccionar_candidatos(hospedajes, 30)
-
-        self.assertEqual(len(resultado), 1)
 
 
 class TestAnalizar(unittest.TestCase):
@@ -231,7 +122,8 @@ class TestPuntuar(unittest.TestCase):
         return EspecificacionBusqueda(
             ciudad="Medellin",
             pais="Colombia",
-            presupuesto_max_noche=100,
+            presupuesto_monto=100,
+            moneda="USD",
             preferencias="cerca del metro",
         )
 
@@ -270,7 +162,7 @@ class TestPuntuar(unittest.TestCase):
 
         prompt = generar.call_args.kwargs["contents"]
         self.assertIn("Medellin, Colombia", prompt)
-        self.assertIn("USD $100 por noche", prompt)
+        self.assertIn("100 USD por noche", prompt)
         self.assertIn("cerca del metro", prompt)
         self.assertIn("Metro a 200 m", prompt)
         self.assertIn("Viaja con mascotas: no especificado", prompt)

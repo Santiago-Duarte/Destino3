@@ -18,8 +18,9 @@ precisión:
    “hoy + 7 días” con 2 noches (comentario `RF-3`). El usuario nunca elige cuándo viaja.
 2. **Cercanía sin verificar.** “Cerca del metro” lo juzga el LLM leyendo solo `direccion`
    como texto libre. No hay coordenadas ni cálculo de distancia.
-3. **Precio ambiguo.** Se usa `rate_per_night.extracted_lowest` en USD, sin ocupación
-   (huéspedes/habitaciones), sin impuestos y descartando hoteles sin tarifa.
+3. **Precio ambiguo.** Históricamente se usaba `rate_per_night.extracted_lowest` en USD,
+   sin ocupación (huéspedes/habitaciones), sin impuestos y descartando hoteles sin tarifa.
+   La fase 3 lo resolvió con `Decimal`, moneda explícita y tarifas por noche o total.
 
 Cada fase ataca una de esas brechas.
 
@@ -27,7 +28,7 @@ Cada fase ataca una de esas brechas.
 |---|---|
 | 1. Fechas y ocupación | Implementada |
 | 2. Distancias verificables | Implementada |
-| 3. Precio y filtros duros | Pendiente |
+| 3. Precio y filtros duros | Implementada |
 | 4. Cobertura del catálogo | Pendiente |
 | 5. Calidad e infraestructura | Pendiente |
 
@@ -42,16 +43,16 @@ Sin esto, todo lo demás compara hoteles en fechas que el usuario no eligió.
 | 1.1 | Extraer `fecha_entrada` y `fecha_salida` de la frase | Hoy están hardcodeadas; la URL de reserva miente | M |
 | 1.2 | Validar fechas: no pasadas, salida > entrada, estancia máxima | Evita consultas inválidas y resultados basura | S |
 | 1.3 | Preguntar adultos, niños y mascotas cuando la frase no lo diga (`adults`, `children`, `amenities` en SerpAPI) | El precio actual es por habitación sin ocupación definida | S |
-| 1.4 | Mostrar la interpretación y confirmar solo si falta o es ambiguo algún dato | Ahorra créditos sin añadir fricción en búsquedas claras | S |
+| 1.4 | Mostrar la interpretación y confirmar siempre en lenguaje natural | Evita búsquedas con datos incompletos y elimina las respuestas cerradas S/n | S |
 | 1.5 | Propagar fechas a `_parametros_de_busqueda` y a `construir_url_reserva` | Que el link de reserva coincida con la búsqueda | S |
 
-**Decisión tomada:** si la frase no trae fechas, se piden por consola con un default de
-próximo fin de semana (viernes a domingo, 2 noches) que se acepta con Enter. La ocupación
-(adultos, niños y mascotas) se pregunta siempre que falte, porque cambia el precio y los
-resultados de forma directa.
+**Decisión tomada:** si la frase no trae fechas, se propone el próximo fin de semana
+(viernes a domingo, 2 noches) y el resumen final lo confirma. La ocupación ausente se
+asume como 2 adultos, 0 niños y sin mascotas, también visible en el resumen. La IA
+resuelve las fechas relativas; el código solo valida.
 
-**Implementación:** `src/cli/fechas.py` (parseo y validación), `src/cli/prompts.py`
-(interacción), `src/models/interpretacion.py` (salida del modelo) y
+**Implementación:** `src/conversacion/fechas.py` (validación), `src/conversacion/motor.py`
+(conversación), `src/services/interpretador_ia.py` (salida del modelo) y
 `src/models/busqueda.py` (especificación). SerpAPI recibe `check_in_date`,
 `check_out_date`, `adults`, `children` y, si aplica, `amenities=19` (Pet-friendly).
 
@@ -81,7 +82,7 @@ y guardando las coordenadas resueltas para no repetir consultas.
 |---|---|---|---|
 | 3.1 | Comparar, ordenar y aplicar el presupuesto sobre el **total de la estancia con impuestos** | Hoy se compara pera con manzana | S |
 | 3.2 | Mostrar en pantalla el total de la estancia y el precio por noche | Es lo que el usuario realmente paga | S |
-| 3.3 | Moneda tomada de la frase, con USD por defecto (`currency` en SerpAPI) | Todo está forzado a USD | S |
+| 3.3 | Moneda tomada de la frase, con COP por defecto (`MONEDA_POR_DEFECTO`) | La frase decide; el default es configurable | S |
 | 3.4 | Listar aparte los hoteles sin tarifa, marcados como “sin precio” | Hoy se descartan en silencio | S |
 | 3.5 | Filtros estructurados: estrellas, desayuno, cancelación gratis, tipo, rating mínimo | Dejan de depender del juicio del LLM | M |
 | 3.6 | Preselección local antes de la IA | Más candidatos evaluados con menos tokens | M |
@@ -116,14 +117,17 @@ Soporte de las fases anteriores; no aporta features visibles pero habilita el re
 
 | Tema | Decisión |
 |---|---|
-| Fechas ausentes en la frase | Se preguntan por consola con default: próximo fin de semana (viernes a domingo) |
-| Confirmación antes de buscar | Solo cuando falte o sea ambiguo algún dato |
-| Ocupación | Se pregunta siempre que falte: adultos, niños y mascotas |
+| Fechas ausentes en la frase | Se propone el próximo fin de semana (viernes a domingo) y se confirma en el resumen |
+| Fechas relativas | Las resuelve la IA ("este finde", "en dos semanas", "del 12 al 15") |
+| Confirmación antes de buscar | Siempre se muestra el resumen; si se rechaza, se pide el cambio en lenguaje natural |
+| Respuestas del usuario | Texto libre interpretado por la IA; no hay menús ni respuestas S/n |
+| Respuestas sin progreso | Se repregunta en lenguaje natural; tras `MAX_INTENTOS_ACLARACION` (3 por defecto) se cancela para evitar bucles |
+| Ocupación | Se asume 2 adultos, 0 niños y sin mascotas; el resumen final lo confirma |
 | Geocodificación del punto de referencia | Nominatim/OSM, 1 req/s, coordenadas guardadas |
 | Distancia | Kilómetros + minutos a pie; filtro de radio solo si la frase lo pide |
-| Precio comparado | Total de la estancia con impuestos; se muestra también por noche |
+| Precio comparado | Por noche o total según la frase; se prefieren tarifas con impuestos y se avisa cuando no se verificaron |
 | Hoteles sin tarifa | Se listan aparte, marcados como “sin precio” |
-| Moneda | La que indique la frase; USD por defecto |
+| Moneda | La que indique la frase; si hay presupuesto y no es explícita, se pregunta. Default configurable `MONEDA_POR_DEFECTO` (COP) |
 | Créditos SerpAPI por búsqueda | 2 páginas (~40 hoteles), configurable en `.env` |
 
 ---

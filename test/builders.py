@@ -12,6 +12,7 @@ from src.models.analisis_ia import AnalisisIAOutput
 from src.models.busqueda import EspecificacionBusqueda
 from src.models.destino import Destino
 from src.models.hospedaje import Hospedaje
+from src.models.tipos import BasePresupuesto, TipoAlojamiento
 from src.orchestrator.orquestador_integracion import Candidato, ResultadoBusqueda
 
 
@@ -25,11 +26,28 @@ def espec_completa(
     ninos: int | None = 0,
     mascotas: bool | None = False,
     presupuesto_max_noche: float | None = None,
+    presupuesto_monto: float | None = None,
+    moneda: str = "COP",
+    base_presupuesto: BasePresupuesto | str = BasePresupuesto.NOCHE,
+    avisos: list[str] | None = None,
     preferencias: str = "",
     max_distancia_km: float | None = None,
     punto_referencia: str | None = None,
+    estrellas_minimas: int | None = None,
+    desayuno_incluido: bool | None = None,
+    tipo_alojamiento: TipoAlojamiento | str | None = None,
+    rating_minimo: float | None = None,
 ) -> EspecificacionBusqueda:
-    """Especificación con valores por defecto razonables."""
+    """Especificación con valores por defecto razonables.
+
+    ``presupuesto_max_noche`` es un alias heredado de la etapa anterior: se
+    interpreta como monto en USD por noche.
+    """
+    monto = presupuesto_monto
+    if monto is None and presupuesto_max_noche is not None:
+        monto = presupuesto_max_noche
+        moneda = "USD"
+        base_presupuesto = BasePresupuesto.NOCHE
     return EspecificacionBusqueda(
         ciudad=ciudad,
         pais=pais,
@@ -38,10 +56,17 @@ def espec_completa(
         adultos=adultos,
         ninos=ninos,
         mascotas=mascotas,
-        presupuesto_max_noche=presupuesto_max_noche,
+        presupuesto_monto=monto,
+        moneda=moneda,
+        base_presupuesto=base_presupuesto,
+        avisos=list(avisos or []),
         preferencias=preferencias,
         max_distancia_km=max_distancia_km,
         punto_referencia=punto_referencia,
+        estrellas_minimas=estrellas_minimas,
+        desayuno_incluido=desayuno_incluido,
+        tipo_alojamiento=tipo_alojamiento,
+        rating_minimo=rating_minimo,
     )
 
 
@@ -63,6 +88,16 @@ def crear_hospedaje(
     latitud: float | None = None,
     longitud: float | None = None,
     distancia_km: float | None = None,
+    precio_total: float | None = None,
+    moneda: str = "USD",
+    precio_con_impuestos: bool | None = None,
+    precio_estimado: bool = False,
+    precio_noches: int | None = None,
+    precio_consultado_en=None,
+    estrellas: int | None = None,
+    desayuno_incluido: bool | None = None,
+    tipo_detallado: str | None = None,
+    reviews: int | None = None,
 ) -> Hospedaje:
     """Hospedaje con valores por defecto."""
     h = Hospedaje(
@@ -75,6 +110,16 @@ def crear_hospedaje(
         destino_id=destino_id,
         latitud=latitud,
         longitud=longitud,
+        precio_total=precio_total,
+        moneda=moneda,
+        precio_con_impuestos=precio_con_impuestos,
+        precio_estimado=precio_estimado,
+        precio_noches=precio_noches,
+        precio_consultado_en=precio_consultado_en,
+        estrellas=estrellas,
+        desayuno_incluido=desayuno_incluido,
+        tipo_detallado=tipo_detallado,
+        reviews=reviews,
     )
     if id is not None:
         h.id = id

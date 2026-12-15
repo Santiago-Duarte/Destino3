@@ -1,5 +1,7 @@
 import os
 
+from src.models.tipos import MONEDAS_SOPORTADAS
+
 # src/config/__init__.py carga el .env antes de importar este módulo.
 
 
@@ -16,6 +18,35 @@ def _leer_lista(nombre: str, defecto: tuple[str, ...]) -> tuple[str, ...]:
         return defecto
     elementos = tuple(parte.strip() for parte in valor.split(",") if parte.strip())
     return elementos or defecto
+
+
+def _leer_entero(nombre: str, defecto: int) -> int:
+    valor = _leer_variable(nombre).strip()
+    if not valor:
+        return defecto
+    try:
+        return int(valor)
+    except ValueError:
+        return defecto
+
+
+def _leer_flotante(nombre: str, defecto: float) -> float:
+    valor = _leer_variable(nombre).strip()
+    if not valor:
+        return defecto
+    try:
+        return float(valor)
+    except ValueError:
+        return defecto
+
+
+def _leer_booleano(nombre: str, defecto: bool) -> bool:
+    valor = _leer_variable(nombre).strip().lower()
+    if valor in ("1", "true", "si", "sí", "yes", "s"):
+        return True
+    if valor in ("0", "false", "no", "n"):
+        return False
+    return defecto
 
 
 # Nunca registrar credenciales.
@@ -47,6 +78,39 @@ GEMINI_ESPERA_MAXIMA = 120.0
 # Porcentaje de espera extra aleatorio cuando la API pide un retryDelay.
 GEMINI_JITTER = 0.2
 GEMINI_TEMPERATURA = 0.2
+
+# Moneda que se asume cuando la frase no nombra ninguna. Se configura en
+# .env; un valor desconocido cae a COP.
+MONEDA_POR_DEFECTO = _leer_variable("MONEDA_POR_DEFECTO", "COP").strip().upper()
+if MONEDA_POR_DEFECTO not in MONEDAS_SOPORTADAS:
+    MONEDA_POR_DEFECTO = "COP"
+
+# Reglas de estancia y ocupación (configurables en .env).
+MAX_NOCHES = _leer_entero("MAX_NOCHES", 30)
+MAX_DIAS_ANTELACION = _leer_entero("MAX_DIAS_ANTELACION", 365)
+ADULTOS_POR_DEFECTO = _leer_entero("ADULTOS_POR_DEFECTO", 2)
+NINOS_POR_DEFECTO = _leer_entero("NINOS_POR_DEFECTO", 0)
+MASCOTAS_POR_DEFECTO = _leer_booleano("MASCOTAS_POR_DEFECTO", False)
+NOCHES_POR_DEFECTO = _leer_entero("NOCHES_POR_DEFECTO", 2)
+MAX_ADULTOS = _leer_entero("MAX_ADULTOS", 20)
+MAX_NINOS = _leer_entero("MAX_NINOS", 20)
+# Rondas de aclaración permitidas antes de cancelar la búsqueda.
+MAX_INTENTOS_ACLARACION = _leer_entero("MAX_INTENTOS_ACLARACION", 3)
+
+# Localización de las consultas y URLs de Google Hotels.
+SERPAPI_HL = _leer_variable("SERPAPI_HL", "es")
+SERPAPI_GL = _leer_variable("SERPAPI_GL", "us")
+# IDs de amenities de Google Hotels que se pueden pedir server-side.
+SERPAPI_AMENITY_MASCOTAS = "19"   # Pet-friendly
+SERPAPI_AMENITY_DESAYUNO = "9"    # Free breakfast
+
+# Velocidades medias urbanas para estimar tiempos (no son rutas reales).
+VELOCIDAD_AUTO_KMH = _leer_flotante("VELOCIDAD_AUTO_KMH", 30.0)
+VELOCIDAD_TRANSIT_KMH = _leer_flotante("VELOCIDAD_TRANSIT_KMH", 20.0)
+VELOCIDAD_CAMINANDO_KMH = _leer_flotante("VELOCIDAD_CAMINANDO_KMH", 5.0)
+
+# Tope de hoteles sin tarifa que se listan en pantalla; el resto se resume.
+MAX_SIN_PRECIO = 10
 
 MAX_CANDIDATOS_IA = 10
 TOP_RESULTADOS = 3

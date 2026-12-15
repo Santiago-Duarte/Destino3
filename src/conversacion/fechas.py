@@ -1,14 +1,15 @@
-"""Reglas de fechas del CLI: parseo, valores por defecto y validación."""
+"""Reglas de fechas: valores por defecto, validación y formato.
 
-from datetime import date, datetime, timedelta
+El lenguaje natural (incluidas fechas relativas) lo interpreta la IA; aquí
+solo quedan las invariantes de negocio y la presentación.
+"""
 
+from datetime import date, timedelta
+
+from src.config import settings
 from src.models.busqueda import EspecificacionBusqueda
 
-MAX_NOCHES = 30
-MAX_DIAS_ANTELACION = 365
-
 _DIAS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
-_FORMATOS_COMPLETOS = ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y")
 
 
 def proximo_fin_de_semana(hoy: date) -> tuple[date, date]:
@@ -24,38 +25,10 @@ def formatear_fecha(fecha: date) -> str:
     return f"{_DIAS[fecha.weekday()]} {fecha:%d/%m}"
 
 
-def parsear_fecha(texto: str, hoy: date) -> date | None:
-    """Acepta dd/mm/aaaa, aaaa-mm-dd y dd/mm (infiere el año futuro más cercano)."""
-    texto = texto.strip()
-    if not texto:
-        return None
-
-    for formato in _FORMATOS_COMPLETOS:
-        try:
-            return datetime.strptime(texto, formato).date()
-        except ValueError:
-            continue
-
-    try:
-        dia, mes = (int(parte) for parte in texto.split("/"))
-        date(2000, mes, dia)  # año bisiesto: valida día y mes
-    except ValueError:
-        return None
-
-    for anio in range(hoy.year, hoy.year + 5):
-        try:
-            candidata = date(anio, mes, dia)
-        except ValueError:
-            continue
-        if candidata >= hoy:
-            return candidata
-    return None
-
-
 def validar_entrada(entrada: date, hoy: date) -> str | None:
     if entrada < hoy:
         return "La entrada no puede ser anterior a hoy."
-    if (entrada - hoy).days > MAX_DIAS_ANTELACION:
+    if (entrada - hoy).days > settings.MAX_DIAS_ANTELACION:
         return "La entrada no puede estar a más de un año."
     return None
 
@@ -63,8 +36,8 @@ def validar_entrada(entrada: date, hoy: date) -> str | None:
 def validar_estancia(entrada: date, salida: date) -> str | None:
     if salida <= entrada:
         return "La salida debe ser posterior a la entrada."
-    if (salida - entrada).days > MAX_NOCHES:
-        return f"La estancia no puede superar {MAX_NOCHES} noches."
+    if (salida - entrada).days > settings.MAX_NOCHES:
+        return f"La estancia no puede superar {settings.MAX_NOCHES} noches."
     return None
 
 
