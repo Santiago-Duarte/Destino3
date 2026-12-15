@@ -1,74 +1,48 @@
-"""Cálculo de distancias y estimación de tiempos de viaje.
+"""Fachada temporal. Reexporta desde ``src.dominio.servicios.calculo_distancias``.
 
-La distancia es la línea recta (haversine) entre el centro del destino y el
-hotel. Los tiempos son estimaciones por velocidad media urbana, no rutas
-reales: sirven para comparar y ordenar, no para prometer un trayecto exacto.
+Mantiene la API legacy de ``estimar_tiempo_minutos(distancia, modo)``
+para no romper los tests y consumers existentes.
 """
 
-from math import atan2, cos, radians, sin, sqrt
-
 from src.config import settings
+from src.dominio.servicios.calculo_distancias import (
+    RADIO_TIERRA_KM,
+    distancia_haversine,
+)
+from src.dominio.servicios.calculo_distancias import (
+    aplicar_distancias as _aplicar_distancias,
+)
+from src.dominio.servicios.calculo_distancias import (
+    estimar_tiempo_minutos as _estimar_tiempo_minutos,
+)
 
-RADIO_TIERRA_KM = 6371.0
-
-
-def distancia_haversine(
-        origen: tuple[float, float],
-        destino: tuple[float, float],
-) -> float:
-    """Distancia en línea recta, en kilómetros, entre dos puntos (lat, lon)."""
-    lat1, lon1 = (radians(valor) for valor in origen)
-    lat2, lon2 = (radians(valor) for valor in destino)
-
-    delta_lat = lat2 - lat1
-    delta_lon = lon2 - lon1
-    a = (
-        sin(delta_lat / 2) ** 2
-        + cos(lat1) * cos(lat2) * sin(delta_lon / 2) ** 2
-    )
-    return RADIO_TIERRA_KM * 2 * atan2(sqrt(a), sqrt(1 - a))
-
-
-def _minutos(distancia_km: float, velocidad_kmh: float) -> int:
-    if distancia_km <= 0:
-        return 0
-    return max(1, round(distancia_km / velocidad_kmh * 60))
+_VELOCIDADES_POR_MODO = {
+    "auto": settings.VELOCIDAD_AUTO_KMH,
+    "transit": settings.VELOCIDAD_TRANSIT_KMH,
+    "walking": settings.VELOCIDAD_CAMINANDO_KMH,
+}
 
 
 def estimar_tiempo_minutos(distancia_km: float, modo: str = "auto") -> int:
-    """Minutos estimados para recorrer ``distancia_km`` en el modo indicado.
+    """Fachada legacy: acepta modo string ('auto', 'transit', 'walking')."""
+    velocidad = _VELOCIDADES_POR_MODO.get(modo, settings.VELOCIDAD_AUTO_KMH)
+    return _estimar_tiempo_minutos(distancia_km, velocidad)
 
-    Modos admitidos: ``auto`` (30 km/h), ``transit`` (20 km/h) y ``walking``
-    (5 km/h). Cualquier otro valor usa ``auto``.
-    """
-    velocidades = {
-        "auto": settings.VELOCIDAD_AUTO_KMH,
-        "transit": settings.VELOCIDAD_TRANSIT_KMH,
-        "walking": settings.VELOCIDAD_CAMINANDO_KMH,
-    }
-    return _minutos(
-        distancia_km,
-        velocidades.get(modo, settings.VELOCIDAD_AUTO_KMH),
+
+def aplicar_distancias(hospedajes: list, origen: tuple[float, float]) -> None:
+    """Fachada que inyecta las velocidades de settings."""
+    _aplicar_distancias(
+        hospedajes,
+        origen,
+        velocidad_auto=settings.VELOCIDAD_AUTO_KMH,
+        velocidad_transit=settings.VELOCIDAD_TRANSIT_KMH,
+        velocidad_walking=settings.VELOCIDAD_CAMINANDO_KMH,
     )
 
 
-def aplicar_distancias(
-        hospedajes: list,
-        origen: tuple[float, float],
-) -> None:
-    """Completa ``distancia_km`` y los tiempos de cada hospedaje con coordenadas.
-
-    Los hospedajes sin coordenadas se dejan intactos (sus campos quedan en
-    ``None``). La función muta los objetos en lugar de crear copias para no
-    romper las referencias que ya usa el orquestador.
-    """
-    for hospedaje in hospedajes:
-        coordenadas = hospedaje.coordenadas()
-        if coordenadas is None:
-            continue
-
-        distancia = distancia_haversine(origen, coordenadas)
-        hospedaje.distancia_km = round(distancia, 2)
-        hospedaje.tiempo_auto_min = estimar_tiempo_minutos(distancia, "auto")
-        hospedaje.tiempo_transit_min = estimar_tiempo_minutos(distancia, "transit")
-        hospedaje.tiempo_walking_min = estimar_tiempo_minutos(distancia, "walking")
+__all__ = [
+    "RADIO_TIERRA_KM",
+    "aplicar_distancias",
+    "distancia_haversine",
+    "estimar_tiempo_minutos",
+]

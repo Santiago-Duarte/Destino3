@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from src.config import settings
-from src.exceptions.LoteIAError import LoteIAError
+from src.exceptions import LoteIAError
 from src.models.analisis import Analisis
 from src.models.busqueda import EspecificacionBusqueda
 from src.models.destino import Destino

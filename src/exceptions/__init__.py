@@ -1,11 +1,17 @@
-"""Excepciones específicas del dominio de Destino3."""
+"""Excepciones específicas del dominio de Destino3.
 
-from src.exceptions.BD_error import PersistenciaError
-from src.exceptions.CuotaIAError import CuotaIAError
-from src.exceptions.Destino3Error import Destino3Error
-from src.exceptions.GeminiError import GeminiError
-from src.exceptions.LoteIAError import LoteIAError
-from src.exceptions.SerpApiError import SerpApiError
+Fachada temporal: reexporta desde ``src.dominio.excepciones``.
+Se elimina en la Fase 4 del refactor hexagonal.
+"""
+
+from src.dominio.excepciones import (
+    CuotaIAError,
+    Destino3Error,
+    GeminiError,
+    LoteIAError,
+    PersistenciaError,
+    SerpApiError,
+)
 
 __all__ = [
     "CuotaIAError",

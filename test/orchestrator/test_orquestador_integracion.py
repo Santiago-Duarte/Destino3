@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
-from src.exceptions.LoteIAError import LoteIAError
+from src.exceptions import LoteIAError
 from src.models.analisis import Analisis
 from src.models.analisis_ia import (
     AnalisisIAOutput,

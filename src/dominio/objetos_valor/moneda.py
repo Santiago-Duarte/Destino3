@@ -14,10 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import ClassVar
 
-# Subconjunto conservador de monedas soportadas. Se completa en la Fase 1.
-_MONEDAS_SOPORTADAS: frozenset[str] = frozenset(
-    {"USD", "EUR", "COP", "MXN", "BRL", "GBP", "ARS", "CLP", "PEN"}
-)
+from src.dominio.objetos_valor.tipos import MONEDAS_SOPORTADAS, moneda_valida
 
 
 @dataclass(frozen=True)
@@ -26,11 +23,10 @@ class Moneda:
 
     codigo: str
 
-    _SOPORTADAS: ClassVar[frozenset[str]] = _MONEDAS_SOPORTADAS
+    _SOPORTADAS: ClassVar[frozenset[str]] = MONEDAS_SOPORTADAS
 
     def __post_init__(self) -> None:
         codigo = self.codigo.strip().upper()
-        # frozen=True impide asignar directamente; usamos object.__setattr__.
         object.__setattr__(self, "codigo", codigo)
         if codigo not in self._SOPORTADAS:
             raise ValueError(f"Moneda no soportada: {self.codigo!r}")
@@ -38,6 +34,12 @@ class Moneda:
     @classmethod
     def soportadas(cls) -> tuple[str, ...]:
         return tuple(sorted(cls._SOPORTADAS))
+
+    @classmethod
+    def desde_codigo(cls, valor: object) -> Moneda | None:
+        """Construye una Moneda si el código es válido; ``None`` si no lo es."""
+        codigo = moneda_valida(valor)
+        return cls(codigo) if codigo is not None else None
 
     def __str__(self) -> str:
         return self.codigo
