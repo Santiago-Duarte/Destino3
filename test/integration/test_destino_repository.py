@@ -63,9 +63,18 @@ class TestDestinoRepository(BaseDBTestCase):
             self.destino_repo.obtener_por_ciudad_pais("NoExiste", "Nada")
         )
 
-    def test_obtener_por_ciudad_pais_vacia_devuelve_none(self):
+    def test_obtener_por_ciudad_vacia_devuelve_none(self):
         self.assertIsNone(self.destino_repo.obtener_por_ciudad_pais("", "Colombia"))
-        self.assertIsNone(self.destino_repo.obtener_por_ciudad_pais("Medellin", ""))
+
+    def test_pais_vacio_es_opcional(self):
+        ciudad, _ = self._datos_destino("Medellin", "")
+        destino_id = self.crear_destino(ciudad=ciudad, pais="")
+
+        destino = self.destino_repo.obtener_por_ciudad_pais(ciudad, "")
+
+        self.assertIsNotNone(destino)
+        self.assertEqual(destino.id, destino_id)
+        self.assertEqual(destino.pais, "")
 
     def test_actualizar_coordenadas(self):
         ciudad, pais = self._datos_destino()

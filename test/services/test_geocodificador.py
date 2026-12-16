@@ -83,10 +83,19 @@ class TestGeocodificar(unittest.TestCase):
         self.assertEqual(get_mock.call_count, 2)
 
     @patch("src.services.geocodificador.requests.get")
-    def test_ciudad_o_pais_vacio_no_consulta_la_api(self, get_mock):
+    def test_ciudad_vacia_no_consulta_la_api(self, get_mock):
         self.assertIsNone(geocodificador.geocodificar("", "Colombia"))
-        self.assertIsNone(geocodificador.geocodificar("Medellin", "   "))
         get_mock.assert_not_called()
+
+    @patch("src.services.geocodificador.requests.get")
+    def test_pais_vacio_consulta_solo_con_la_ciudad(self, get_mock):
+        get_mock.return_value = self._respuesta([{"lat": "6.2442", "lon": "-75.5812"}])
+
+        self.assertEqual(
+            geocodificador.geocodificar("Medellin", "   "),
+            (6.2442, -75.5812),
+        )
+        self.assertEqual(get_mock.call_args.kwargs["params"]["q"], "Medellin")
 
     @patch("src.services.geocodificador.requests.get")
     def test_json_invalido_devuelve_none(self, get_mock):
@@ -97,8 +106,8 @@ class TestGeocodificar(unittest.TestCase):
 
         self.assertIsNone(geocodificador.geocodificar("Medellin", "Colombia"))
 
-    @patch("src.services.geocodificador.time.sleep")
-    @patch("src.services.geocodificador.time.monotonic")
+    @patch("src.services._rate_limit.time.sleep")
+    @patch("src.services._rate_limit.time.monotonic")
     @patch("src.services.geocodificador.requests.get")
     def test_respeta_el_rate_limit_entre_llamadas(self, get_mock, monotonic_mock, sleep_mock):
         monotonic_mock.side_effect = [100.0, 100.0, 100.5, 101.0]

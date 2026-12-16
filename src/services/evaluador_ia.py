@@ -1,23 +1,17 @@
 import json
 
-from src.config import settings
 from src.models.analisis import Analisis
 from src.models.analisis_ia import LoteAnalisisIA, LotePuntuacionesIA
 from src.models.busqueda import EspecificacionBusqueda
 from src.models.hospedaje import Hospedaje
+from src.models.tipos import BasePresupuesto
 from src.services import gemini
 
 
-def _precio(hospedaje: Hospedaje) -> float | None:
-    if hospedaje.precio_noche is None:
+def _precio(valor) -> float | None:
+    if valor is None:
         return None
-    return float(hospedaje.precio_noche)
-
-
-def _calificacion(hospedaje: Hospedaje) -> float:
-    if hospedaje.calificacion is None:
-        return 0.0
-    return float(hospedaje.calificacion)
+    return float(valor)
 
 
 def _id(hospedaje: Hospedaje) -> int:
@@ -25,34 +19,6 @@ def _id(hospedaje: Hospedaje) -> int:
     if hospedaje.id is None:
         raise ValueError("El hospedaje debe estar persistido para evaluarse")
     return hospedaje.id
-
-
-def preseleccionar_candidatos(
-        hospedajes: list[Hospedaje],
-        presupuesto_maximo_noche: float | None,
-) -> list[Hospedaje]:
-    """Ordena por calidad y deja los mejores candidatos dentro del presupuesto.
-
-    Sin presupuesto se conservan también los hoteles sin tarifa conocida;
-    quedan al final porque no se pueden comparar por precio.
-    """
-    if presupuesto_maximo_noche is None:
-        candidatos = list(hospedajes)
-    else:
-        candidatos = []
-        for hospedaje in hospedajes:
-            precio = _precio(hospedaje)
-            if precio is not None and precio <= presupuesto_maximo_noche:
-                candidatos.append(hospedaje)
-
-    return sorted(
-        candidatos,
-        key=lambda hospedaje: (
-            -_calificacion(hospedaje),
-            _precio(hospedaje) is None,
-            _precio(hospedaje) or 0.0,
-        ),
-    )[:settings.MAX_CANDIDATOS_IA]
 
 
 def _json(datos: list[dict]) -> str:
@@ -77,7 +43,17 @@ def _resumen_intrinseco(hospedaje: Hospedaje) -> dict:
 
 def _resumen_comercial(hospedaje: Hospedaje) -> dict:
     resumen = _resumen_intrinseco(hospedaje)
-    resumen["precio_noche"] = _precio(hospedaje)
+    resumen["precio_noche"] = _precio(hospedaje.precio_noche)
+    resumen["precio_total"] = _precio(hospedaje.precio_total)
+    resumen["moneda"] = hospedaje.moneda
+    resumen["precio_con_impuestos"] = hospedaje.precio_con_impuestos
+    resumen["precio_estimado"] = hospedaje.precio_estimado
+    resumen["estrellas"] = hospedaje.estrellas
+    resumen["desayuno_incluido"] = hospedaje.desayuno_incluido
+    resumen["tipo_detallado"] = (
+        hospedaje.tipo_detallado.value if hospedaje.tipo_detallado else None
+    )
+    resumen["reviews"] = hospedaje.reviews
     resumen["calificacion"] = hospedaje.calificacion
     if hospedaje.distancia_km is not None:
         resumen["distancia_km"] = hospedaje.distancia_km
@@ -101,11 +77,15 @@ def _prompt_analisis(resumen_candidatos: list[dict]) -> str:
 
 
 def _prompt_puntuacion(resumen_candidatos: list[dict], espec: EspecificacionBusqueda) -> str:
-    presupuesto = (
-        f"USD ${espec.presupuesto_max_noche:g} por noche"
-        if espec.presupuesto_max_noche is not None
-        else "Sin límite declarado"
-    )
+    if espec.presupuesto_monto is None:
+        presupuesto = "Sin límite declarado"
+    else:
+        base = (
+            "por noche"
+            if espec.base_presupuesto != BasePresupuesto.TOTAL
+            else "por toda la estancia"
+        )
+        presupuesto = f"{espec.presupuesto_monto} {espec.moneda} {base}"
     preferencias = espec.preferencias.strip() or "Ninguna especificada"
     if espec.mascotas is None:
         mascotas = "no especificado"
@@ -124,7 +104,7 @@ def _prompt_puntuacion(resumen_candidatos: list[dict], espec: EspecificacionBusq
                 {_json(resumen_candidatos)}
 
                 Especificaciones del usuario:
-                - Destino: {espec.ciudad}, {espec.pais}
+                - Destino: {espec.destino_completo()}
                 - Presupuesto máximo: {presupuesto}
                 - Viaja con mascotas: {mascotas}
                 - Distancia máxima: {distancia_maxima}
@@ -137,6 +117,8 @@ def _prompt_puntuacion(resumen_candidatos: list[dict], espec: EspecificacionBusq
                 4. `requisitos_cumplidos` y `requisitos_faltantes`: textos cortos tomados de las especificaciones, por ejemplo "presupuesto hasta 100 USD" o "cerca del metro". Un hotel que sí cumple debe aparecer en `requisitos_cumplidos`.
                 5. Cuando el hotel traiga un `analisis` previo, úselo para responder; no uses información que no esté en los datos de entrada.
                 6. Las distancias y tiempos (`distancia_km`, `tiempo_auto_min`, `tiempo_transit_min`, `tiempo_walking_min`) se miden en línea recta desde **{punto_ref}**. Úsalos como datos objetivos para evaluar cercanía. No inventes distancias ni ubicaciones.
+                7. `precio_noche`, `precio_total`, `moneda`, `estrellas`, `desayuno_incluido` y `reviews` son datos objetivos: si vienen en null o vacíos, no los inventes ni los supongas.
+                8. Los filtros duros que pediste (estrellas mínimas, rating mínimo, tipo, desayuno incluido, presupuesto y distancia) ya se aplicaron antes de esta llamada; evalúa preferencias, no vuelvas a excluir por ellos.
                 """
 
 

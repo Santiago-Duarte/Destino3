@@ -1,9 +1,11 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any, cast
 
 from src.config import settings
-from src.exceptions.LoteIAError import LoteIAError
+from src.exceptions import LoteIAError
 from src.models.analisis import Analisis
 from src.models.busqueda import EspecificacionBusqueda
 from src.models.destino import Destino
@@ -13,7 +15,8 @@ from src.repositories.destino_repository import DestinoRepository
 from src.repositories.hospedaje_repository import HospedajeRepository
 from src.services.buscador_serpapi import buscar_hospedajes
 from src.services.distancias import aplicar_distancias
-from src.services.evaluador_ia import EvaluadorIA, preseleccionar_candidatos
+from src.services.evaluador_ia import EvaluadorIA
+from src.services.filtros import preseleccionar_candidatos
 from src.services.geocodificador import geocodificar, geocodificar_punto
 
 logger = logging.getLogger(__name__)
@@ -33,20 +36,23 @@ class Candidato:
 class ResultadoBusqueda:
     especificacion: EspecificacionBusqueda
     candidatos: list[Candidato]  # ya rankeados
+    sin_precio: list[Hospedaje] = field(default_factory=list)
+    sin_precio_omitidos: int = 0
+    descartados_por_filtros: int = 0
 
     def mejores(self, cantidad: int | None = None) -> list[Candidato]:
         """Devuelve el top de candidatos puntuados.
 
-        Con requisitos, un candidato entra si la IA reportó al menos un
-        requisito cumplido o si su score es suficientemente alto. El score
-        cubre el caso de una respuesta parcial sin listas de requisitos.
+        Con preferencias blandas, un candidato entra si la IA reportó al menos
+        un requisito cumplido o si su score es suficientemente alto. Los
+        filtros duros ya se aplicaron antes de llamar a la IA.
         """
         cantidad = settings.TOP_RESULTADOS if cantidad is None else cantidad
         puntuados = [
             candidato for candidato in self.candidatos
             if candidato.score_cumplimiento is not None
         ]
-        if self.especificacion.tiene_requisitos():
+        if self.especificacion.tiene_preferencias():
             filtrados = []
             for candidato in puntuados:
                 score = candidato.score_cumplimiento
@@ -67,16 +73,23 @@ def _id_de(candidato: Candidato) -> int:
 
 
 def rankear_candidatos(candidatos: list[Candidato]) -> list[Candidato]:
-    """Cumplimiento primero y después calidad; sin puntaje quedan al final."""
-    return sorted(
-        candidatos,
-        key=lambda candidato: (
+    """Cumplimiento, calidad y, como desempate, el precio total más bajo."""
+    def clave(candidato: Candidato) -> tuple:
+        precio = (
+            candidato.hospedaje.precio_total
+            if candidato.hospedaje.precio_total is not None
+            else candidato.hospedaje.precio_noche
+        )
+        return (
             candidato.score_cumplimiento is not None,
             candidato.score_cumplimiento or 0,
             candidato.score_calidad or 0,
-        ),
-        reverse=True,
-    )
+            # Con ``reverse=True`` los precios conocidos deben ir primero.
+            precio is not None,
+            -(precio if precio is not None else Decimal(0)),
+        )
+
+    return sorted(candidatos, key=clave, reverse=True)
 
 
 class OrquestadorIntegracion:
@@ -96,6 +109,7 @@ class OrquestadorIntegracion:
             geocodificar_punto: Callable[
                 [str, str, str], tuple[float, float] | None
             ] = geocodificar_punto,
+            caso_de_uso: object | None = None,
     ) -> None:
         self._buscar_hospedajes = buscar_hospedajes
         self._hospedajes_repo = hospedajes_repo
@@ -104,46 +118,79 @@ class OrquestadorIntegracion:
         self._destino_repo = destino_repo
         self._geocodificar = geocodificar
         self._geocodificar_punto = geocodificar_punto
+        # Fachada transitoria: cuando se inyecta el caso de uso hexagonal,
+        # ``buscar`` delega en él y no ejecuta el flujo legacy.
+        self._caso_de_uso = caso_de_uso
 
     def buscar(self, espec: EspecificacionBusqueda) -> ResultadoBusqueda:
+        if self._caso_de_uso is not None:
+            from src.infraestructura.persistencia.postgres.mapeadores import (
+                criterios_desde_especificacion,
+            )
+
+            caso_de_uso = cast(Any, self._caso_de_uso)
+            return cast(
+                "ResultadoBusqueda",
+                caso_de_uso.buscar(criterios_desde_especificacion(espec)),
+            )
+
         hospedajes = self._buscar_hospedajes(espec)
         if not hospedajes:
             return ResultadoBusqueda(espec, [])
 
-        repositorio_hospedajes = self._hospedajes_repo or HospedajeRepository()
-        for hospedaje, id_generado in zip(
-                hospedajes,
-                repositorio_hospedajes.guardar_lote(hospedajes),
-                strict=True,
-        ):
-            hospedaje.id = id_generado
-
+        # Las distancias necesitan el punto de referencia, pero no la BD.
         self._calcular_distancias(hospedajes, espec)
-        if espec.max_distancia_km is not None:
-            hospedajes = [
-                hospedaje for hospedaje in hospedajes
-                if hospedaje.distancia_km is not None
-                and hospedaje.distancia_km <= espec.max_distancia_km
-            ]
-            if not hospedajes:
+
+        candidatos_hospedajes, sin_precio, descartados = preseleccionar_candidatos(
+            hospedajes, espec
+        )
+        if descartados:
+            logger.info(
+                "Se descartaron %s hoteles por filtros duros", descartados
+            )
+        omitidos = max(0, len(sin_precio) - settings.MAX_SIN_PRECIO)
+
+        # Solo se persiste lo que sobrevivió a los filtros; el recorte de
+        # ``sin_precio`` es solo de presentación.
+        sobrevivientes = candidatos_hospedajes + sin_precio
+        if sobrevivientes:
+            repositorio_hospedajes = self._hospedajes_repo or HospedajeRepository()
+            for hospedaje, id_generado in zip(
+                    sobrevivientes,
+                    repositorio_hospedajes.guardar_lote(sobrevivientes),
+                    strict=True,
+            ):
+                hospedaje.id = id_generado
+
+        sin_precio_mostrados = sin_precio[: settings.MAX_SIN_PRECIO]
+
+        if not candidatos_hospedajes:
+            if sin_precio:
                 logger.warning(
-                    "Ningún hotel quedó dentro de %s km del centro",
-                    espec.max_distancia_km,
+                    "Ningún hotel tiene tarifa verificable; se listan aparte."
                 )
-                return ResultadoBusqueda(espec, [])
+            else:
+                logger.warning(
+                    "Ningún hotel pasó los filtros duros de la búsqueda."
+                )
+            return ResultadoBusqueda(
+                espec, [], sin_precio_mostrados, omitidos, descartados
+            )
 
         candidatos = [
             Candidato(hospedaje=hospedaje)
-            for hospedaje in preseleccionar_candidatos(
-                hospedajes, espec.presupuesto_max_noche
-            )
+            for hospedaje in candidatos_hospedajes
         ]
-        if not candidatos:
-            return ResultadoBusqueda(espec, [])
 
         self._completar_analisis(candidatos)
         self._puntuar(candidatos, espec)
-        return ResultadoBusqueda(espec, rankear_candidatos(candidatos))
+        return ResultadoBusqueda(
+            espec,
+            rankear_candidatos(candidatos),
+            sin_precio_mostrados,
+            omitidos,
+            descartados,
+        )
 
     def _calcular_distancias(
             self,

@@ -6,8 +6,7 @@ from google import genai
 from google.genai import types
 
 from src.config import settings
-from src.exceptions.CuotaIAError import CuotaIAError
-from src.exceptions.LoteIAError import LoteIAError
+from src.exceptions import CuotaIAError, LoteIAError
 
 logger = logging.getLogger(__name__)
 

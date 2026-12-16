@@ -9,8 +9,8 @@ class DestinoRepository(BaseRepository):
     def _normalizar_ciudad_y_pais(destino: Destino) -> tuple[str, str]:
         ciudad = (destino.ciudad or "").strip()
         pais = (destino.pais or "").strip()
-        if not ciudad or not pais:
-            raise ValueError("La ciudad y el país del destino son obligatorios")
+        if not ciudad:
+            raise ValueError("La ciudad del destino es obligatoria")
         return ciudad, pais
 
     def guardar(self, destino: Destino) -> int:
@@ -50,7 +50,7 @@ class DestinoRepository(BaseRepository):
     ) -> Destino | None:
         ciudad = (ciudad or "").strip()
         pais = (pais or "").strip()
-        if not ciudad or not pais:
+        if not ciudad:
             return None
 
         with self._transaccion() as cursor:

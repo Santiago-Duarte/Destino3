@@ -1,7 +1,9 @@
 import logging
 import math
-import threading
+import re
 import time
+from datetime import UTC, datetime
+from decimal import Decimal
 from urllib.parse import quote
 
 import requests
@@ -11,18 +13,56 @@ from src.exceptions import SerpApiError
 from src.models.busqueda import EspecificacionBusqueda
 from src.models.destino import Destino
 from src.models.hospedaje import Hospedaje
+from src.models.tipos import (
+    PROPERTY_TYPES_POR_TIPO,
+    TipoDetallado,
+    tipo_detallado_desde_serpapi,
+)
 from src.repositories.destino_repository import DestinoRepository
+from src.services._rate_limit import RateLimiter
+from src.services.precios import extraer_precio
 
 logger = logging.getLogger(__name__)
 
 URL_SERPAPI = "https://serpapi.com/search.json"
 
-_candado_rate_limit = threading.Lock()
-_ultima_llamada = 0.0
+_limiter = RateLimiter()
+
+# Google Hotels no ofrece la clase de 1 estrella y su escala llega a 5.
+_ESTRELLAS_MIN_SERPAPI = 2
+_ESTRELLAS_MAX_SERPAPI = 5
+
+# Códigos del parámetro `rating` de Google Hotels.
+_RATING_SERPAPI_MINIMO = Decimal("3.5")
+_RATING_SERPAPI_40 = Decimal("4.0")
+_RATING_SERPAPI_45 = Decimal("4.5")
+_RATING_SERPAPI_CODIGO_35 = 7
+_RATING_SERPAPI_CODIGO_40 = 8
+_RATING_SERPAPI_CODIGO_45 = 9
+
+# Marcas textuales en las amenidades; el prefiltro server-side es amenities=9.
+_MARCAS_DESAYUNO_INCLUIDO = (
+    "free",
+    "gratis",
+    "incluido",
+    "included",
+    "complimentary",
+)
+_MARCAS_DESAYUNO_PAGO = (
+    "$",
+    "\u20ac",
+    "\u00a3",
+    "de pago",
+    "not included",
+    "no incluido",
+    "extra",
+)
 
 
-def _consulta_hoteles(ciudad: str, pais: str) -> str:
-    return f"hoteles en {ciudad} {pais}"
+def _consulta_hoteles(ciudad: str, pais: str = "") -> str:
+    partes = [ciudad.strip(), (pais or "").strip()]
+    destino = " ".join(parte for parte in partes if parte)
+    return f"hoteles en {destino}"
 
 
 def construir_url_reserva(
@@ -34,7 +74,8 @@ def construir_url_reserva(
     return (
         f"https://www.google.com/travel/hotels/entity/{token_propiedad}"
         f"?check_in={fecha_entrada}&check_out={fecha_salida}"
-        f"&q={quote(consulta, safe='')}&hl=es&gl=us"
+        f"&q={quote(consulta, safe='')}"
+        f"&hl={settings.SERPAPI_HL}&gl={settings.SERPAPI_GL}"
     )
 
 
@@ -51,19 +92,7 @@ def _normalizar_url(url: str | None) -> str:
 
 
 def _esperar_turno() -> None:
-    global _ultima_llamada
-
-    llamadas_por_segundo = settings.SERPAPI_RATE_LIMIT_RPS
-    if llamadas_por_segundo <= 0:
-        return
-
-    intervalo = 1.0 / llamadas_por_segundo
-    with _candado_rate_limit:
-        ahora = time.monotonic()
-        espera = intervalo - (ahora - _ultima_llamada)
-        if espera > 0:
-            time.sleep(espera)
-        _ultima_llamada = time.monotonic()
+    _limiter.esperar(settings.SERPAPI_RATE_LIMIT_RPS)
 
 
 def _segundos_retry_after(respuesta: requests.Response | None) -> float | None:
@@ -93,23 +122,100 @@ def _parametros_de_busqueda(espec: EspecificacionBusqueda) -> dict[str, str | in
         "q": _consulta_hoteles(espec.ciudad, espec.pais),
         "check_in_date": espec.fecha_entrada.isoformat(),
         "check_out_date": espec.fecha_salida.isoformat(),
-        "adults": espec.adultos if espec.adultos is not None else 2,
-        "children": espec.ninos if espec.ninos is not None else 0,
-        "currency": "USD",
-        "hl": "es",
+        "adults": (
+            espec.adultos
+            if espec.adultos is not None
+            else settings.ADULTOS_POR_DEFECTO
+        ),
+        "children": (
+            espec.ninos
+            if espec.ninos is not None
+            else settings.NINOS_POR_DEFECTO
+        ),
+        "currency": espec.moneda,
+        "hl": settings.SERPAPI_HL,
+        "gl": settings.SERPAPI_GL,
         "api_key": settings.SERPAPI_KEY,
     }
 
-    if espec.mascotas:
-        # 19 = "Pet-friendly" en el catálogo de amenities de Google Hotels.
-        parametros["amenities"] = "19"
+    amenities = _amenities(espec)
+    if amenities:
+        parametros["amenities"] = amenities
 
-    if espec.presupuesto_max_noche is not None and math.isfinite(espec.presupuesto_max_noche):
-        # La API espera un entero; ceil evita perder hoteles que sí caben
-        # en el presupuesto y el filtro local hace el corte exacto.
-        parametros["max_price"] = math.ceil(espec.presupuesto_max_noche)
+    if espec.tipo_alojamiento is not None:
+        tipos = PROPERTY_TYPES_POR_TIPO.get(espec.tipo_alojamiento, ())
+        if tipos:
+            parametros["property_types"] = ",".join(
+                str(tipo) for tipo in tipos
+            )
+
+    clases = _clases_hotel(espec.estrellas_minimas)
+    if clases:
+        parametros["hotel_class"] = clases
+
+    rating = _rating_serpapi(espec.rating_minimo)
+    if rating is not None:
+        parametros["rating"] = rating
+
+    max_price = _max_price(espec)
+    if max_price is not None:
+        parametros["max_price"] = max_price
 
     return parametros
+
+
+def _amenities(espec: EspecificacionBusqueda) -> str | None:
+    """IDs de amenities de Google Hotels que se pueden pedir server-side."""
+    ids: list[str] = []
+    if espec.mascotas:
+        ids.append(settings.SERPAPI_AMENITY_MASCOTAS)
+    if espec.desayuno_incluido is True:
+        ids.append(settings.SERPAPI_AMENITY_DESAYUNO)
+    return ",".join(ids) or None
+
+
+def _clases_hotel(estrellas_minimas: int | None) -> str | None:
+    """Clases de hotel (2 a 5 estrellas) que cumplen el mínimo pedido.
+
+    Con un mínimo de 1 no se envía el filtro para no descartar hoteles que el
+    filtro local sí aceptaría.
+    """
+    if estrellas_minimas is None or estrellas_minimas <= 1:
+        return None
+    desde = max(_ESTRELLAS_MIN_SERPAPI, estrellas_minimas)
+    clases = [
+        str(numero)
+        for numero in range(desde, _ESTRELLAS_MAX_SERPAPI + 1)
+    ]
+    return ",".join(clases) or None
+
+
+def _rating_serpapi(rating_minimo: Decimal | None) -> int | None:
+    """Código de ``rating`` de SerpAPI que contiene un mínimo local.
+
+    Se elige la opción más amplia disponible (3.5+, 4.0+, 4.5+) para no
+    descartar hoteles que el filtro local sí aceptaría.
+    """
+    if rating_minimo is None or rating_minimo < _RATING_SERPAPI_MINIMO:
+        return None
+    if rating_minimo <= _RATING_SERPAPI_40:
+        return _RATING_SERPAPI_CODIGO_35
+    if rating_minimo <= _RATING_SERPAPI_45:
+        return _RATING_SERPAPI_CODIGO_40
+    return _RATING_SERPAPI_CODIGO_45
+
+
+def _max_price(espec: EspecificacionBusqueda) -> int | None:
+    """Tope por noche para la API (prefiltro para no gastar resultados).
+
+    Se envía para todas las monedas; el filtro local hace el corte exacto.
+    """
+    if espec.presupuesto_monto is None:
+        return None
+    por_noche = espec.presupuesto_noche()
+    if por_noche is None:
+        return None
+    return int(math.ceil(por_noche))
 
 
 def _pedir_pagina(parametros: dict[str, str | int]) -> dict:
@@ -286,7 +392,7 @@ def buscar_hospedajes(espec: EspecificacionBusqueda) -> list[Hospedaje]:
 
 
 def _numero(valor) -> float | None:
-    if valor is None:
+    if valor is None or isinstance(valor, bool):
         return None
     try:
         numero = float(valor)
@@ -295,11 +401,60 @@ def _numero(valor) -> float | None:
     return numero if math.isfinite(numero) else None
 
 
-def _tipo_hospedaje(propiedad: dict) -> str:
-    tipo = (propiedad.get("type") or "").strip().lower()
-    if tipo in ("", "hotel"):
-        return "hotel"
-    return "otro"
+def _entero_no_negativo(valor) -> int | None:
+    if valor is None or isinstance(valor, bool):
+        return None
+    try:
+        numero = int(valor)
+    except (TypeError, ValueError):
+        return None
+    return numero if numero >= 0 else None
+
+
+def _tipo_detallado(propiedad: dict) -> TipoDetallado:
+    return tipo_detallado_desde_serpapi(str(propiedad.get("type") or ""))
+
+
+def _tipo_hospedaje(detallado: TipoDetallado) -> str:
+    """Categoría legada que acepta el CHECK de la tabla ``hospedajes``."""
+    if detallado == TipoDetallado.AIRBNB:
+        return "airbnb"
+    if detallado == TipoDetallado.OTRO:
+        return "otro"
+    return "hotel"
+
+
+def _estrellas(propiedad: dict) -> int | None:
+    extraido = propiedad.get("extracted_hotel_class")
+    if isinstance(extraido, int) and not isinstance(extraido, bool):
+        return extraido if 1 <= extraido <= 5 else None
+    texto = str(propiedad.get("hotel_class") or "")
+    coincidencia = re.search(r"(\d)", texto)
+    if coincidencia is None:
+        return None
+    estrellas = int(coincidencia.group(1))
+    return estrellas if 1 <= estrellas <= 5 else None
+
+
+def _desayuno_incluido(amenities) -> bool | None:
+    """Detección best-effort en las amenidades devueltas por el proveedor.
+
+    SerpAPI también recibe ``amenities=9`` (Free breakfast) como prefiltro;
+    esto solo confirma el dato hotel por hotel.
+    """
+    if not isinstance(amenities, list):
+        return None
+    textos = [str(item).strip().lower() for item in amenities if item]
+
+    for texto in textos:
+        if "breakfast" in texto or "desayuno" in texto:
+            if any(marca in texto for marca in _MARCAS_DESAYUNO_INCLUIDO):
+                return True
+    for texto in textos:
+        if "breakfast" in texto or "desayuno" in texto:
+            if any(marca in texto for marca in _MARCAS_DESAYUNO_PAGO):
+                return False
+    return None
 
 
 def mapear_hospedajes(
@@ -312,16 +467,12 @@ def mapear_hospedajes(
     fecha_entrada = espec.fecha_entrada.isoformat() if espec.fecha_entrada else None
     fecha_salida = espec.fecha_salida.isoformat() if espec.fecha_salida else None
     consulta = _consulta_hoteles(espec.ciudad, espec.pais)
+    noches = espec.noches()
+    consultado_en = datetime.now(UTC)
 
     hospedajes = []
     for propiedad in respuesta.get("properties", []):
-        tarifa_noche = propiedad.get("rate_per_night") or {}
-        precio_noche = _numero(tarifa_noche.get("extracted_lowest"))
-
-        if espec.presupuesto_max_noche is not None and (
-                precio_noche is None or precio_noche > espec.presupuesto_max_noche
-        ):
-            continue
+        precio = extraer_precio(propiedad, noches, espec.moneda)
 
         token_propiedad = propiedad.get("property_token")
         if token_propiedad and fecha_entrada and fecha_salida:
@@ -339,12 +490,13 @@ def mapear_hospedajes(
         gps = propiedad.get("gps_coordinates") or {}
         latitud = _numero(gps.get("latitude"))
         longitud = _numero(gps.get("longitude"))
+        detallado = _tipo_detallado(propiedad)
 
         hospedajes.append(Hospedaje(
             destino_id=id_destino,
             nombre=nombre,
-            tipo=_tipo_hospedaje(propiedad),
-            precio_noche=precio_noche,
+            tipo=_tipo_hospedaje(detallado),
+            precio_noche=precio.noche,
             calificacion=_numero(propiedad.get("overall_rating")),
             descripcion=descripcion,
             direccion=direccion,
@@ -352,6 +504,18 @@ def mapear_hospedajes(
             google_place_id=token_propiedad or None,
             latitud=latitud,
             longitud=longitud,
+            precio_total=precio.total,
+            moneda=precio.moneda,
+            precio_con_impuestos=precio.con_impuestos,
+            precio_estimado=precio.estimado,
+            precio_noches=noches,
+            precio_consultado_en=consultado_en if (
+                precio.noche is not None or precio.total is not None
+            ) else None,
+            estrellas=_estrellas(propiedad),
+            desayuno_incluido=_desayuno_incluido(propiedad.get("amenities")),
+            tipo_detallado=detallado,
+            reviews=_entero_no_negativo(propiedad.get("reviews")),
         ))
 
     return hospedajes

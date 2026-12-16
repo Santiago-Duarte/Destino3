@@ -4,8 +4,7 @@ from contextlib import redirect_stdout
 from datetime import date, timedelta
 from unittest.mock import patch
 
-from src.cli.fechas import proximo_fin_de_semana
-from src.exceptions import SerpApiError
+from src.exceptions import CuotaIAError, SerpApiError
 from src.main import main
 from src.models.analisis import Analisis
 from src.models.busqueda import EspecificacionBusqueda
@@ -29,7 +28,9 @@ def espec_completa(**cambios) -> EspecificacionBusqueda:
         "adultos": 2,
         "ninos": 0,
         "mascotas": False,
-        "presupuesto_max_noche": 100,
+        "presupuesto_monto": 100,
+        "moneda": "USD",
+        "moneda_explicita": True,
         "preferencias": "cerca del metro",
     }
     datos.update(cambios)
@@ -102,7 +103,21 @@ class TestMain(unittest.TestCase):
         )
         self.interpretador = self.patch_interpretador.start()
         self.addCleanup(self.patch_interpretador.stop)
-        self.interpretador.return_value.interpretar.return_value = self.espec
+
+        self.patch_motor = patch("src.main.MotorConversacion")
+        self.motor = self.patch_motor.start()
+        self.addCleanup(self.patch_motor.stop)
+
+        # El flujo conversacional tiene sus propias pruebas en test_prompts.
+        # Aquí se aísla la salida y el manejo de errores de main().
+        self.patch_ejecutar = patch("src.main.ejecutar_conversacion")
+        self.ejecutar = self.patch_ejecutar.start()
+        self.addCleanup(self.patch_ejecutar.stop)
+        self.ejecutar.return_value = self.espec
+
+    def _usar_especificacion(self, espec: EspecificacionBusqueda) -> None:
+        self.espec = espec
+        self.ejecutar.return_value = espec
 
     @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
     def test_imprime_el_top_y_devuelve_cero(self, orquestador):
@@ -123,15 +138,51 @@ class TestMain(unittest.TestCase):
         orquestador.return_value.buscar.assert_called_once_with(self.espec)
 
     @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
-    def test_frase_sin_ciudad_devuelve_uno(self, orquestador):
-        self.interpretador.return_value.interpretar.side_effect = ValueError(
-            "La frase no indica la ciudad o el país de la búsqueda."
+    def test_pide_la_frase_y_conversa_antes_de_buscar(self, orquestador):
+        orquestador.return_value.buscar.return_value = resultado_de_prueba(self.espec)
+
+        with redirect_stdout(io.StringIO()):
+            codigo = main([])
+
+        self.assertEqual(codigo, 0)
+        self.input_mock.assert_called_once()
+        self.ejecutar.assert_called_once_with(self.motor.return_value, FRASE)
+        orquestador.return_value.buscar.assert_called_once_with(self.espec)
+
+    @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
+    def test_si_la_conversacion_devuelve_none_no_busca(self, orquestador):
+        self.ejecutar.return_value = None
+
+        with redirect_stdout(io.StringIO()):
+            codigo = main([])
+
+        self.assertEqual(codigo, 1)
+        orquestador.return_value.buscar.assert_not_called()
+
+    @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
+    def test_un_error_de_validacion_devuelve_uno(self, orquestador):
+        self.ejecutar.side_effect = ValueError(
+            "La ciudad del destino es obligatoria"
         )
 
         with redirect_stdout(io.StringIO()):
             codigo = main([])
 
         self.assertEqual(codigo, 1)
+        orquestador.return_value.buscar.assert_not_called()
+
+    @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
+    def test_cuota_de_ia_agotada_muestra_el_detalle_y_devuelve_uno(self, orquestador):
+        self.ejecutar.side_effect = CuotaIAError(
+            "interpretar_frase"
+        )
+        salida = io.StringIO()
+
+        with redirect_stdout(salida):
+            codigo = main([])
+
+        self.assertEqual(codigo, 1)
+        self.assertIn("límite de cuota", salida.getvalue())
         orquestador.return_value.buscar.assert_not_called()
 
     @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
@@ -197,122 +248,25 @@ class TestMain(unittest.TestCase):
         self.assertIn("Ningún hotel cumple", texto)
         self.assertIn("Falta: cerca del metro", texto)
 
-    @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
-    def test_pide_la_frase_por_consola_y_busca_con_la_especificacion(
-            self, orquestador
-    ):
-        orquestador.return_value.buscar.return_value = resultado_de_prueba(self.espec)
-
-        with redirect_stdout(io.StringIO()):
-            codigo = main([])
-
-        self.assertEqual(codigo, 0)
-        self.input_mock.assert_called_once()
-        self.interpretador.return_value.interpretar.assert_called_once_with(FRASE)
-        orquestador.return_value.buscar.assert_called_once_with(self.espec)
-
-    @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
-    def test_no_pide_confirmacion_si_la_frase_trae_todo(self, orquestador):
-        orquestador.return_value.buscar.return_value = resultado_de_prueba(self.espec)
-        salida = io.StringIO()
-
-        with redirect_stdout(salida):
-            codigo = main([])
-
-        self.assertEqual(codigo, 0)
-        self.assertNotIn("¿Buscar con estos datos?", salida.getvalue())
-
-    @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
-    def test_vuelve_a_preguntar_si_la_frase_esta_vacia(self, orquestador):
+    def test_vuelve_a_preguntar_si_la_frase_esta_vacia(self):
         self.input_mock.side_effect = ["", "   ", FRASE]
-        orquestador.return_value.buscar.return_value = resultado_de_prueba(self.espec)
 
-        with redirect_stdout(io.StringIO()):
-            codigo = main([])
+        with patch(
+            "src.orchestrator.orquestador_integracion.OrquestadorIntegracion"
+        ) as orquestador:
+            orquestador.return_value.buscar.return_value = resultado_de_prueba(
+                self.espec
+            )
+            with redirect_stdout(io.StringIO()):
+                codigo = main([])
 
         self.assertEqual(codigo, 0)
         self.assertEqual(self.input_mock.call_count, 3)
-        orquestador.return_value.buscar.assert_called_once_with(self.espec)
-
-    @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
-    def test_pide_fechas_con_default_si_la_frase_no_las_trae(self, orquestador):
-        self.espec = espec_completa(fecha_entrada=None, fecha_salida=None)
-        self.interpretador.return_value.interpretar.return_value = self.espec
-        orquestador.return_value.buscar.return_value = resultado_de_prueba(self.espec)
-        self.input_mock.side_effect = [FRASE, "", "", "s"]
-
-        with redirect_stdout(io.StringIO()):
-            codigo = main([])
-
-        entrada, salida = proximo_fin_de_semana(date.today())
-        self.assertEqual(codigo, 0)
-        self.assertEqual(self.espec.fecha_entrada, entrada)
-        self.assertEqual(self.espec.fecha_salida, salida)
-        self.assertEqual(self.input_mock.call_count, 4)
-        orquestador.return_value.buscar.assert_called_once_with(self.espec)
-
-    @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
-    def test_fechas_pasadas_se_vuelven_a_pedir(self, orquestador):
-        hoy = date.today()
-        self.espec = espec_completa(
-            fecha_entrada=hoy - timedelta(days=30),
-            fecha_salida=hoy - timedelta(days=28),
-        )
-        self.interpretador.return_value.interpretar.return_value = self.espec
-        orquestador.return_value.buscar.return_value = resultado_de_prueba(self.espec)
-
-        entrada = hoy + timedelta(days=10)
-        salida = entrada + timedelta(days=2)
-        self.input_mock.side_effect = [
-            FRASE,
-            entrada.strftime("%d/%m"),
-            salida.strftime("%d/%m"),
-            "s",
-        ]
-        salida_consola = io.StringIO()
-
-        with redirect_stdout(salida_consola):
-            codigo = main([])
-
-        self.assertEqual(codigo, 0)
-        self.assertIn("no puede ser anterior a hoy", salida_consola.getvalue())
-        self.assertEqual(self.espec.fecha_entrada, entrada)
-        self.assertEqual(self.espec.fecha_salida, salida)
-
-    @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
-    def test_pide_ocupacion_si_la_frase_no_la_trae(self, orquestador):
-        self.espec = espec_completa(adultos=None, ninos=None, mascotas=None)
-        self.interpretador.return_value.interpretar.return_value = self.espec
-        orquestador.return_value.buscar.return_value = resultado_de_prueba(self.espec)
-        self.input_mock.side_effect = [FRASE, "3", "1", "s", "s"]
-
-        with redirect_stdout(io.StringIO()):
-            codigo = main([])
-
-        self.assertEqual(codigo, 0)
-        self.assertEqual(self.espec.adultos, 3)
-        self.assertEqual(self.espec.ninos, 1)
-        self.assertTrue(self.espec.mascotas)
-        self.assertEqual(self.input_mock.call_count, 5)
-
-    @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
-    def test_cancelar_la_confirmacion_no_busca(self, orquestador):
-        self.espec = espec_completa(mascotas=None)
-        self.interpretador.return_value.interpretar.return_value = self.espec
-        self.input_mock.side_effect = [FRASE, "", "n"]
-        salida = io.StringIO()
-
-        with redirect_stdout(salida):
-            codigo = main([])
-
-        self.assertEqual(codigo, 0)
-        self.assertIn("Búsqueda cancelada", salida.getvalue())
-        orquestador.return_value.buscar.assert_not_called()
 
     def test_entrada_interrumpida_devuelve_uno(self):
         self.input_mock.side_effect = KeyboardInterrupt
-
         salida = io.StringIO()
+
         with redirect_stdout(salida):
             codigo = main([])
 
@@ -328,34 +282,55 @@ class TestMain(unittest.TestCase):
         self.assertEqual(codigo, 1)
 
     @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
-    def test_fin_de_entrada_al_confirmar_devuelve_uno(self, orquestador):
-        self.espec = espec_completa(mascotas=None)
-        self.interpretador.return_value.interpretar.return_value = self.espec
-        self.input_mock.side_effect = [FRASE, "", EOFError]
+    def test_avisa_cuando_todos_quedaron_fuera_de_los_filtros(self, orquestador):
+        orquestador.return_value.buscar.return_value = ResultadoBusqueda(
+            self.espec, [], [], 0, descartados_por_filtros=3
+        )
+        salida = io.StringIO()
 
-        with redirect_stdout(io.StringIO()):
+        with redirect_stdout(salida):
             codigo = main([])
 
-        self.assertEqual(codigo, 1)
-        orquestador.return_value.buscar.assert_not_called()
+        texto = salida.getvalue()
+        self.assertEqual(codigo, 0)
+        self.assertIn("Ninguno de los 3 hoteles encontrados cumple", texto)
 
     @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
-    def test_fin_de_entrada_al_completar_especificacion_devuelve_uno(self, orquestador):
-        """EOF al pedir ocupación durante completar_especificacion."""
-        self.espec = espec_completa(adultos=None)
-        self.interpretador.return_value.interpretar.return_value = self.espec
-        self.input_mock.side_effect = [FRASE, "", EOFError]
+    def test_lista_sin_tarifa_con_su_conteo_de_omitidos(self, orquestador):
+        espec = EspecificacionBusqueda(ciudad="Medellin", pais="Colombia")
+        self._usar_especificacion(espec)
+        sin_precio = [
+            Hospedaje(
+                id=indice,
+                nombre=f"Sin tarifa {indice}",
+                tipo="hotel",
+                precio_noche=None,
+                calificacion=4.0,
+                direccion="Calle 1",
+                url_reserva=None,
+                destino_id=1,
+            )
+            for indice in range(1, 3)
+        ]
+        orquestador.return_value.buscar.return_value = ResultadoBusqueda(
+            espec, [], sin_precio, 4
+        )
+        salida = io.StringIO()
 
-        with redirect_stdout(io.StringIO()):
+        with redirect_stdout(salida):
             codigo = main([])
 
-        self.assertEqual(codigo, 1)
-        orquestador.return_value.buscar.assert_not_called()
+        texto = salida.getvalue()
+        self.assertEqual(codigo, 0)
+        self.assertIn("Ningún hotel con tarifa verificable", texto)
+        self.assertIn("Sin tarifa disponible", texto)
+        self.assertIn("Sin tarifa 1", texto)
+        self.assertIn("y 4 más", texto)
 
     @patch("src.orchestrator.orquestador_integracion.OrquestadorIntegracion")
     def test_imprime_hotel_sin_precio_ni_calificacion_ni_fechas(self, orquestador):
-        """Resultado con hospedaje sin precio, calificación y búsqueda sin fechas."""
-        self.espec = EspecificacionBusqueda(ciudad="Medellin", pais="Colombia")
+        espec = EspecificacionBusqueda(ciudad="Medellin", pais="Colombia")
+        self._usar_especificacion(espec)
         candidatos = [
             Candidato(
                 hospedaje=Hospedaje(
@@ -380,8 +355,7 @@ class TestMain(unittest.TestCase):
                 requisitos_faltantes=[],
             )
         ]
-        from src.orchestrator.orquestador_integracion import rankear_candidatos
-        resultado = ResultadoBusqueda(self.espec, rankear_candidatos(candidatos))
+        resultado = ResultadoBusqueda(espec, rankear_candidatos(candidatos))
         orquestador.return_value.buscar.return_value = resultado
         salida = io.StringIO()
 
@@ -394,5 +368,3 @@ class TestMain(unittest.TestCase):
         self.assertIn("precio no disponible", texto)
         self.assertIn("sin calificación", texto)
         self.assertIn("fechas sin definir", texto)
-
-

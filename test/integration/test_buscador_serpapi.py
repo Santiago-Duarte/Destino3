@@ -9,6 +9,7 @@ import requests
 from src.config import settings
 from src.exceptions import SerpApiError
 from src.models.busqueda import EspecificacionBusqueda
+from src.models.tipos import BasePresupuesto, TipoAlojamiento
 from src.repositories.hospedaje_repository import HospedajeRepository
 from src.services.buscador_serpapi import (
     buscar_hospedajes,
@@ -25,6 +26,7 @@ ESPEC = EspecificacionBusqueda(
     adultos=2,
     ninos=0,
     mascotas=False,
+    moneda="USD",
 )
 
 
@@ -32,8 +34,14 @@ def espec_con(**cambios) -> EspecificacionBusqueda:
     return ESPEC.model_copy(update=cambios)
 
 
-def respuesta_mock():
-    return {
+def _respuesta_vacia():
+    respuesta = unittest.mock.Mock()
+    respuesta.raise_for_status.return_value = None
+    respuesta.json.return_value = {"properties": []}
+    return respuesta
+
+
+def respuesta_mock():    return {
         "search_parameters": {
             "engine": "google_hotels",
             "q": "hoteles en Medellin Colombia",
@@ -116,13 +124,15 @@ class TestBuscarHospedajes(unittest.TestCase):
         self.assertIn("check_out=2026-08-16", hospedajes[0].url_reserva)
 
     @patch("src.services.buscador_serpapi.consultar_serpapi")
-    def test_filtra_por_presupuesto(self, raw_mock):
+    def test_el_mapeador_no_filtra_por_presupuesto(self, raw_mock):
         raw_mock.return_value = respuesta_mock()
 
-        hospedajes = buscar_hospedajes(espec_con(presupuesto_max_noche=70))
+        hospedajes = buscar_hospedajes(
+            espec_con(presupuesto_monto=70, moneda="USD")
+        )
 
-        self.assertEqual(len(hospedajes), 1)
-        self.assertEqual(hospedajes[0].nombre, "Hotel A")
+        # El filtro de presupuesto vive en la capa de filtros, no en el mapeador.
+        self.assertEqual(len(hospedajes), 2)
 
     @patch("src.services.buscador_serpapi.DestinoRepository.obtener_o_crear")
     @patch("src.services.buscador_serpapi.consultar_serpapi")
@@ -190,27 +200,29 @@ class TestBuscarHospedajes(unittest.TestCase):
         self.assertIsNone(hospedajes[0].precio_noche)
 
     @patch("src.services.buscador_serpapi.consultar_serpapi")
-    def test_sin_precio_y_con_presupuesto_se_excluye(self, raw_mock):
+    def test_sin_precio_se_conserva_aunque_haya_presupuesto(self, raw_mock):
         respuesta = respuesta_mock()
         respuesta["properties"][0].pop("rate_per_night")
         raw_mock.return_value = respuesta
 
-        hospedajes = buscar_hospedajes(espec_con(presupuesto_max_noche=70))
+        hospedajes = buscar_hospedajes(
+            espec_con(presupuesto_monto=70, moneda="USD")
+        )
 
-        # Sin tarifa no se puede comparar y Hotel B cuesta 83: no cabe ninguno.
-        self.assertEqual(hospedajes, [])
+        self.assertEqual(len(hospedajes), 2)
+        self.assertIsNone(hospedajes[0].precio_noche)
 
     @patch("src.services.buscador_serpapi.consultar_serpapi")
-    def test_calificacion_ausente_queda_none_y_tipo_desconocido_es_otro(self, raw_mock):
+    def test_calificacion_ausente_queda_none_y_vacation_rental_es_airbnb(self, raw_mock):
         respuesta = respuesta_mock()
         respuesta["properties"][0].pop("overall_rating")
-        respuesta["properties"][0]["type"] = "vacation_rental"
+        respuesta["properties"][0]["type"] = "vacation rental"
         raw_mock.return_value = respuesta
 
         hospedajes = buscar_hospedajes(ESPEC)
 
         self.assertIsNone(hospedajes[0].calificacion)
-        self.assertEqual(hospedajes[0].tipo, "otro")
+        self.assertEqual(hospedajes[0].tipo, "airbnb")
         self.assertEqual(hospedajes[1].tipo, "hotel")
 
     @patch("src.services.buscador_serpapi.consultar_serpapi")
@@ -310,6 +322,93 @@ class TestBuscarHospedajes(unittest.TestCase):
         raw_mock.assert_called_once_with(ESPEC)
 
 
+    @patch("src.services.buscador_serpapi.consultar_serpapi")
+    def test_precio_usa_after_taxes_y_guarda_el_grupo_completo(self, raw_mock):
+        respuesta = respuesta_mock()
+        respuesta["properties"][0]["rate_per_night"] = {
+            "extracted_after_taxes_fees": 70,
+            "extracted_lowest": 64,
+        }
+        respuesta["properties"][0]["total_rate"] = {
+            "extracted_after_taxes_fees": 140,
+        }
+        raw_mock.return_value = respuesta
+
+        hospedaje = buscar_hospedajes(ESPEC)[0]
+
+        self.assertEqual(hospedaje.precio_noche, 70)
+        self.assertEqual(hospedaje.precio_total, 140)
+        self.assertIs(hospedaje.precio_con_impuestos, True)
+        self.assertFalse(hospedaje.precio_estimado)
+        self.assertEqual(hospedaje.precio_noches, 2)
+        self.assertIsNotNone(hospedaje.precio_consultado_en)
+        self.assertEqual(hospedaje.moneda, "USD")
+
+    @patch("src.services.buscador_serpapi.consultar_serpapi")
+    def test_precio_solo_lowest_queda_sin_verificar_y_estima_total(self, raw_mock):
+        raw_mock.return_value = respuesta_mock()
+
+        hospedaje = buscar_hospedajes(ESPEC)[0]
+
+        self.assertEqual(hospedaje.precio_noche, 64)
+        self.assertEqual(hospedaje.precio_total, 128)
+        self.assertIsNone(hospedaje.precio_con_impuestos)
+        self.assertTrue(hospedaje.precio_estimado)
+
+    @patch("src.services.buscador_serpapi.consultar_serpapi")
+    def test_precio_before_taxes_se_marca_sin_impuestos(self, raw_mock):
+        respuesta = respuesta_mock()
+        respuesta["properties"][0]["rate_per_night"] = {
+            "extracted_before_taxes_fees": 60,
+        }
+        raw_mock.return_value = respuesta
+
+        hospedaje = buscar_hospedajes(ESPEC)[0]
+
+        self.assertEqual(hospedaje.precio_noche, 60)
+        self.assertIs(hospedaje.precio_con_impuestos, False)
+
+    @patch("src.services.buscador_serpapi.consultar_serpapi")
+    def test_mapea_estrellas_desayuno_reviews_y_tipo(self, raw_mock):
+        respuesta = respuesta_mock()
+        respuesta["properties"][0].update({
+            "extracted_hotel_class": 4,
+            "amenities": ["Free breakfast", "Free Wi-Fi"],
+            "reviews": 3124,
+            "type": "resort",
+        })
+        respuesta["properties"][1].update({
+            "hotel_class": "3-star hotel",
+            "amenities": ["Breakfast ($)"],
+            "reviews": 12,
+            "type": "vacation rental",
+        })
+        raw_mock.return_value = respuesta
+
+        primero, segundo = buscar_hospedajes(ESPEC)
+
+        self.assertEqual(primero.estrellas, 4)
+        self.assertIs(primero.desayuno_incluido, True)
+        self.assertEqual(primero.reviews, 3124)
+        self.assertEqual(primero.tipo_detallado.value, "resort")
+        self.assertEqual(segundo.estrellas, 3)
+        self.assertIs(segundo.desayuno_incluido, False)
+        self.assertEqual(segundo.reviews, 12)
+        self.assertEqual(segundo.tipo, "airbnb")
+
+    @patch("src.services.buscador_serpapi.consultar_serpapi")
+    def test_amenities_en_espanol_tambien_se_detectan(self, raw_mock):
+        respuesta = respuesta_mock()
+        respuesta["properties"][0]["amenities"] = ["Desayuno incluido", "Wi-Fi gratis"]
+        respuesta["properties"][1]["amenities"] = ["Desayuno", "Wi-Fi gratis"]
+        raw_mock.return_value = respuesta
+
+        primero, segundo = buscar_hospedajes(ESPEC)
+
+        self.assertIs(primero.desayuno_incluido, True)
+        self.assertIsNone(segundo.desayuno_incluido)
+
+
 class TestConsultarSerpapi(unittest.TestCase):
 
     @patch("src.services.buscador_serpapi.time.sleep")
@@ -344,7 +443,9 @@ class TestConsultarSerpapi(unittest.TestCase):
         respuesta.json.return_value = {"properties": []}
         get_mock.return_value = respuesta
 
-        resultado = consultar_serpapi(espec_con(presupuesto_max_noche=80))
+        resultado = consultar_serpapi(
+            espec_con(presupuesto_monto=80, moneda="USD")
+        )
 
         parametros = get_mock.call_args.kwargs["params"]
         self.assertEqual(parametros["max_price"], 80)
@@ -368,6 +469,86 @@ class TestConsultarSerpapi(unittest.TestCase):
 
         parametros = get_mock.call_args.kwargs["params"]
         self.assertEqual(parametros["amenities"], "19")
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_desayuno_se_combina_con_mascotas_en_amenities(self, get_mock):
+        get_mock.return_value = _respuesta_vacia()
+
+        consultar_serpapi(espec_con(mascotas=True, desayuno_incluido=True))
+
+        parametros = get_mock.call_args.kwargs["params"]
+        self.assertEqual(set(parametros["amenities"].split(",")), {"19", "9"})
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_tipo_de_alojamiento_se_traduce_a_property_types(self, get_mock):
+        get_mock.return_value = _respuesta_vacia()
+
+        consultar_serpapi(espec_con(tipo_alojamiento=TipoAlojamiento.HOSTAL))
+
+        parametros = get_mock.call_args.kwargs["params"]
+        self.assertEqual(parametros["property_types"], "14,15")
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_hotel_generico_no_envia_property_types(self, get_mock):
+        get_mock.return_value = _respuesta_vacia()
+
+        consultar_serpapi(espec_con(tipo_alojamiento=TipoAlojamiento.HOTEL))
+
+        parametros = get_mock.call_args.kwargs["params"]
+        self.assertNotIn("property_types", parametros)
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_una_estrella_no_envia_hotel_class(self, get_mock):
+        get_mock.return_value = _respuesta_vacia()
+
+        consultar_serpapi(espec_con(estrellas_minimas=1))
+
+        parametros = get_mock.call_args.kwargs["params"]
+        self.assertNotIn("hotel_class", parametros)
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_estrellas_minimas_se_traducen_a_hotel_class(self, get_mock):
+        get_mock.return_value = _respuesta_vacia()
+
+        consultar_serpapi(espec_con(estrellas_minimas=4))
+
+        parametros = get_mock.call_args.kwargs["params"]
+        self.assertEqual(parametros["hotel_class"], "4,5")
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_rating_minimo_se_traduce_al_codigo_de_serpapi(self, get_mock):
+        get_mock.return_value = _respuesta_vacia()
+
+        consultar_serpapi(espec_con(rating_minimo=4.2))
+
+        parametros = get_mock.call_args.kwargs["params"]
+        self.assertEqual(parametros["rating"], 8)
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_rating_muy_alto_usa_la_opcion_mas_amplia(self, get_mock):
+        get_mock.return_value = _respuesta_vacia()
+
+        consultar_serpapi(espec_con(rating_minimo=4.8))
+
+        parametros = get_mock.call_args.kwargs["params"]
+        self.assertEqual(parametros["rating"], 9)
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_rating_por_debajo_del_minimo_de_serpapi_no_se_envia(self, get_mock):
+        get_mock.return_value = _respuesta_vacia()
+
+        consultar_serpapi(espec_con(rating_minimo=3.0))
+
+        parametros = get_mock.call_args.kwargs["params"]
+        self.assertNotIn("rating", parametros)
 
     @patch("src.services.buscador_serpapi.time.sleep")
     @patch("src.services.buscador_serpapi.settings.SERPAPI_MAX_REINTENTOS", 2)
@@ -413,6 +594,65 @@ class TestConsultarSerpapi(unittest.TestCase):
     def test_sin_fechas_falla_antes_de_llamar_a_serpapi(self):
         with self.assertRaises(ValueError):
             consultar_serpapi(espec_con(fecha_entrada=None))
+
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_moneda_de_la_especificacion_se_envia_a_serpapi(self, get_mock):
+        get_mock.return_value = _respuesta_vacia()
+
+        consultar_serpapi(espec_con(moneda="COP"))
+
+        self.assertEqual(get_mock.call_args.kwargs["params"]["currency"], "COP")
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_max_price_con_base_total_usa_el_valor_por_noche(self, get_mock):
+        get_mock.return_value = _respuesta_vacia()
+
+        consultar_serpapi(espec_con(
+            presupuesto_monto=200,
+            moneda="USD",
+            base_presupuesto=BasePresupuesto.TOTAL,
+        ))
+
+        self.assertEqual(get_mock.call_args.kwargs["params"]["max_price"], 100)
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_max_price_se_envia_para_cop_validado(self, get_mock):
+        get_mock.return_value = _respuesta_vacia()
+
+        consultar_serpapi(espec_con(presupuesto_monto=200000, moneda="COP"))
+
+        self.assertEqual(
+            get_mock.call_args.kwargs["params"]["max_price"], 200000
+        )
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_max_price_se_envia_para_todas_las_monedas(self, get_mock):
+        """Ahora max_price se envía para todas las monedas; el filtro local hace el corte exacto."""
+        get_mock.return_value = _respuesta_vacia()
+
+        consultar_serpapi(espec_con(presupuesto_monto=200, moneda="EUR"))
+
+        self.assertIn("max_price", get_mock.call_args.kwargs["params"])
+        self.assertEqual(get_mock.call_args.kwargs["params"]["max_price"], 200)
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_max_price_con_base_total_sin_fechas_no_se_puede_calcular(self, get_mock):
+        get_mock.return_value = _respuesta_vacia()
+
+        with self.assertRaises(ValueError):
+            consultar_serpapi(espec_con(
+                presupuesto_monto=200,
+                moneda="USD",
+                base_presupuesto=BasePresupuesto.TOTAL,
+                fecha_entrada=None,
+                fecha_salida=None,
+            ))
 
 
 class TestIntegracionBuscarYGuardar(BaseDBTestCase):
@@ -650,7 +890,7 @@ class TestConsultarSerpapiRateLimit(unittest.TestCase):
         from src.services import buscador_serpapi
 
         # El estado global del módulo no debe arrastrarse de otras pruebas.
-        buscador_serpapi._ultima_llamada = 0.0
+        buscador_serpapi._limiter.reiniciar()
         tiempos = []
         lock = threading.Lock()
 
