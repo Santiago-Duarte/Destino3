@@ -112,7 +112,26 @@ class TestReintentos(unittest.TestCase):
     @patch("src.services.gemini.settings.GEMINI_MODELOS_FALLBACK", ("modelo-respaldo",))
     @patch("src.services.gemini.settings.GEMINI_MODELO", "modelo-principal")
     @patch("src.services.gemini.settings.GEMINI_MAX_REINTENTOS", 3)
-    def test_no_espera_mas_alla_del_presupuesto(
+    def test_429_con_espera_larga_cambia_al_respaldo_sin_dormir(
+            self, sleep_mock,
+    ):
+        cliente = MagicMock()
+        generar = cliente.models.generate_content
+        generar.side_effect = [_error_cuota("60s"), _respuesta_valida()]
+
+        lote = self._generar(cliente)
+
+        self.assertEqual(lote.ciudad, "Medellin")
+        modelos = [llamada.kwargs["model"] for llamada in generar.call_args_list]
+        self.assertEqual(modelos, ["modelo-principal", "modelo-respaldo"])
+        sleep_mock.assert_not_called()
+
+    @patch("time.sleep")
+    @patch("src.services.gemini.settings.GEMINI_ESPERA_MAXIMA", 10.0)
+    @patch("src.services.gemini.settings.GEMINI_MODELOS_FALLBACK", ("modelo-respaldo",))
+    @patch("src.services.gemini.settings.GEMINI_MODELO", "modelo-principal")
+    @patch("src.services.gemini.settings.GEMINI_MAX_REINTENTOS", 3)
+    def test_espera_larga_agotada_en_todos_los_modelos_lanza_cuota(
             self, sleep_mock,
     ):
         cliente = MagicMock()
@@ -122,7 +141,7 @@ class TestReintentos(unittest.TestCase):
         with self.assertRaises(CuotaIAError) as contexto:
             self._generar(cliente)
 
-        self.assertEqual(generar.call_count, 1)
+        self.assertEqual(generar.call_count, 2)
         sleep_mock.assert_not_called()
         self.assertIn("60 s", str(contexto.exception))
 

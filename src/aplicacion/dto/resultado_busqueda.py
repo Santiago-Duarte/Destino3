@@ -20,3 +20,5 @@ class ResultadoBusqueda:
     sin_precio: list[Hospedaje] = field(default_factory=list)
     sin_precio_omitidos: int = 0
     descartados_por_filtros: int = 0
+    descartes_por_motivo: dict[str, int] = field(default_factory=dict)
+    hoteles_encontrados: int = 0

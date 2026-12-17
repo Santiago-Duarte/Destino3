@@ -11,6 +11,7 @@ from src.dominio.excepciones import (
     GeminiError,
     LoteIAError,
     PersistenciaError,
+    PuntoReferenciaNoResueltoError,
     SerpApiError,
 )
 
@@ -20,5 +21,6 @@ __all__ = [
     "GeminiError",
     "LoteIAError",
     "PersistenciaError",
+    "PuntoReferenciaNoResueltoError",
     "SerpApiError",
 ]

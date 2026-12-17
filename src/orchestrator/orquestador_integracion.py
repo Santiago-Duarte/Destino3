@@ -16,7 +16,7 @@ from src.repositories.hospedaje_repository import HospedajeRepository
 from src.services.buscador_serpapi import buscar_hospedajes
 from src.services.distancias import aplicar_distancias
 from src.services.evaluador_ia import EvaluadorIA
-from src.services.filtros import preseleccionar_candidatos
+from src.services.filtros import preseleccionar_candidatos_detallado
 from src.services.geocodificador import geocodificar, geocodificar_punto
 
 logger = logging.getLogger(__name__)
@@ -39,6 +39,8 @@ class ResultadoBusqueda:
     sin_precio: list[Hospedaje] = field(default_factory=list)
     sin_precio_omitidos: int = 0
     descartados_por_filtros: int = 0
+    descartes_por_motivo: dict[str, int] = field(default_factory=dict)
+    hoteles_encontrados: int = 0
 
     def mejores(self, cantidad: int | None = None) -> list[Candidato]:
         """Devuelve el top de candidatos puntuados.
@@ -141,12 +143,15 @@ class OrquestadorIntegracion:
         # Las distancias necesitan el punto de referencia, pero no la BD.
         self._calcular_distancias(hospedajes, espec)
 
-        candidatos_hospedajes, sin_precio, descartados = preseleccionar_candidatos(
-            hospedajes, espec
+        candidatos_hospedajes, sin_precio, descartes_por_motivo = (
+            preseleccionar_candidatos_detallado(hospedajes, espec)
         )
+        descartados = sum(descartes_por_motivo.values())
+        encontrados = len(hospedajes)
         if descartados:
             logger.info(
-                "Se descartaron %s hoteles por filtros duros", descartados
+                "Se descartaron %s hoteles por filtros duros: %s",
+                descartados, descartes_por_motivo,
             )
         omitidos = max(0, len(sin_precio) - settings.MAX_SIN_PRECIO)
 
@@ -174,7 +179,8 @@ class OrquestadorIntegracion:
                     "Ningún hotel pasó los filtros duros de la búsqueda."
                 )
             return ResultadoBusqueda(
-                espec, [], sin_precio_mostrados, omitidos, descartados
+                espec, [], sin_precio_mostrados, omitidos, descartados,
+                descartes_por_motivo, encontrados,
             )
 
         candidatos = [
@@ -190,6 +196,8 @@ class OrquestadorIntegracion:
             sin_precio_mostrados,
             omitidos,
             descartados,
+            descartes_por_motivo,
+            encontrados,
         )
 
     def _calcular_distancias(
@@ -246,7 +254,7 @@ class OrquestadorIntegracion:
                     and destino.punto_referencia_usado.lower() == espec.punto_referencia.lower()):
                 ref = destino.coordenadas_referencia()
                 if ref is not None:
-                    return (ref, f"{espec.punto_referencia} (guardado)")
+                    return (ref, espec.punto_referencia)
 
             # Geocodificar el punto específico
             coordenadas = self._geocodificar_punto(

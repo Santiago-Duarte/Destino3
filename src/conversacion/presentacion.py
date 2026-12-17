@@ -122,6 +122,21 @@ def formatear_fechas(espec: EspecificacionBusqueda) -> str:
     )
 
 
+def nombre_punto_referencia(espec: EspecificacionBusqueda) -> str | None:
+    """Nombre visible del punto de referencia pedido o usado, sin etiquetas internas.
+
+    ``centro de la ciudad`` es el origen sintético por defecto cuando la persona
+    no pidió un punto: no se muestra como si fuera una preferencia del usuario.
+    """
+    pedido = (espec.punto_referencia or "").strip()
+    punto = (espec.punto_referencia_usado or pedido).strip()
+    if not punto:
+        return None
+    if not pedido and punto.lower() == "centro de la ciudad":
+        return None
+    return punto
+
+
 def resumen(espec: EspecificacionBusqueda) -> str:
     lineas = [
         f"Destino: {espec.destino_completo()}",
@@ -132,11 +147,14 @@ def resumen(espec: EspecificacionBusqueda) -> str:
     filtros = formatear_filtros(espec)
     if filtros:
         lineas.append(f"Filtros: {filtros}")
+    punto = nombre_punto_referencia(espec)
     if espec.max_distancia_km is not None:
-        punto = espec.punto_referencia_usado or "centro de la ciudad"
         lineas.append(
-            f"Distancia máxima desde {punto}: {espec.max_distancia_km:g} km"
+            f"Distancia máxima desde {punto or 'centro de la ciudad'}: "
+            f"{espec.max_distancia_km:g} km"
         )
+    elif punto:
+        lineas.append(f"Punto de referencia: {punto}")
     if espec.preferencias:
         lineas.append(f"Preferencias: {espec.preferencias}")
     lineas.extend(lineas_avisos(espec))

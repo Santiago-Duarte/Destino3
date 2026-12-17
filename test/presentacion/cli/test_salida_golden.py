@@ -101,7 +101,10 @@ def test_salida_cli_top3_es_estable() -> None:
     # Cabecera: destino, fechas, ocupación, presupuesto, preferencias.
     assert "Búsqueda: Cartagena, Colombia | vie 12/12 → lun 15/12 (3 noches)" in salida
     assert "Presupuesto: hasta US$100,00 por noche" in salida
+    assert "Punto de referencia: estación metro Poblado" in salida
     assert "Preferencias: cerca del metro" in salida
+    assert "centro de la ciudad" not in salida
+    assert "guardado" not in salida
     assert "TOP 3 de 3 candidatos" in salida
 
     # Primer candidato: precio, calificación, puntaje, análisis, reserva.
@@ -126,3 +129,45 @@ def test_salida_cli_sin_candidatos() -> None:
     salida = buffer.getvalue()
 
     assert "Ninguno de los 5 hoteles encontrados cumple con los filtros" in salida
+
+
+def test_salida_cli_sin_candidatos_muestra_desglose_de_descartes() -> None:
+    espec = _espec()
+    resultado = ResultadoBusqueda(
+        especificacion=espec,
+        candidatos=[],
+        descartados_por_filtros=18,
+        hoteles_encontrados=18,
+        descartes_por_motivo={
+            "distancia no verificable": 14,
+            "fuera de presupuesto": 4,
+        },
+    )
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        imprimir_resultado(resultado)
+    salida = buffer.getvalue()
+
+    assert "Ninguno de los 18 hoteles encontrados cumple con los filtros" in salida
+    assert (
+        "Descartes: 14 por distancia no verificable; "
+        "4 por fuera de presupuesto."
+    ) in salida
+
+
+def test_salida_cli_no_muestra_centro_sintetico_sin_punto_pedido() -> None:
+    espec = _espec().model_copy(update={
+        "punto_referencia": None,
+        "punto_referencia_usado": "centro de la ciudad",
+    })
+    resultado = ResultadoBusqueda(
+        especificacion=espec,
+        candidatos=[],
+    )
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        imprimir_resultado(resultado)
+    salida = buffer.getvalue()
+
+    assert "Punto de referencia" not in salida
+    assert "centro de la ciudad" not in salida

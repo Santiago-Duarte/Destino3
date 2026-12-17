@@ -163,6 +163,28 @@ def ordenar_sin_precio(hospedajes: list) -> list:
     )
 
 
+def contar_motivos_descarte(descartados: list[tuple[object, str]]) -> dict[str, int]:
+    """Agrupa los descartes por motivo legible, ordenados de mayor a menor."""
+    conteo: dict[str, int] = {}
+    for _, motivo in descartados:
+        conteo[motivo] = conteo.get(motivo, 0) + 1
+    return dict(sorted(conteo.items(), key=lambda item: (-item[1], item[0])))
+
+
+def preseleccionar_candidatos_detallado(
+    hospedajes: list,
+    criterios,
+    presupuesto: Presupuesto | None,
+    noches: int | None,
+    max_candidatos_ia: int = 10,
+) -> tuple[list, list, dict[str, int]]:
+    """Devuelve ``(candidatos, sin_precio_ordenados, descartes_por_motivo)``."""
+    resultado = filtrar_duros_y_precio(hospedajes, criterios, presupuesto, noches)
+    candidatos = ordenar_hospedajes(resultado.cumplen)[:max_candidatos_ia]
+    sin_precio = ordenar_sin_precio(resultado.sin_precio)
+    return candidatos, sin_precio, contar_motivos_descarte(resultado.descartados)
+
+
 def preseleccionar_candidatos(
     hospedajes: list,
     criterios,
@@ -171,7 +193,7 @@ def preseleccionar_candidatos(
     max_candidatos_ia: int = 10,
 ) -> tuple[list, list, int]:
     """Devuelve ``(candidatos, sin_precio_ordenados, descartados_count)``."""
-    resultado = filtrar_duros_y_precio(hospedajes, criterios, presupuesto, noches)
-    candidatos = ordenar_hospedajes(resultado.cumplen)[:max_candidatos_ia]
-    sin_precio = ordenar_sin_precio(resultado.sin_precio)
-    return candidatos, sin_precio, len(resultado.descartados)
+    candidatos, sin_precio, motivos = preseleccionar_candidatos_detallado(
+        hospedajes, criterios, presupuesto, noches, max_candidatos_ia
+    )
+    return candidatos, sin_precio, sum(motivos.values())

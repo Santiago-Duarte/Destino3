@@ -143,6 +143,9 @@ def generar(
     ultimo_error: Exception | None = None
     ultimo_error_es_cuota = False
     espera_restante = settings.GEMINI_ESPERA_MAXIMA
+    # Modelos ya probados sin esperar desde el último sleep. Si la API pide
+    # una espera que no cabe en el presupuesto, primero se intenta el respaldo.
+    modelos_sin_espera: set[str] = set()
 
     for intento in range(intentos):
         modelo = modelos[intento % len(modelos)]
@@ -178,6 +181,15 @@ def generar(
 
         espera = _espera(intento, error_de_cuota)
         if espera > espera_restante:
+            if error_de_cuota is not None:
+                modelos_sin_espera.add(modelo)
+                siguiente = modelos[(intento + 1) % len(modelos)]
+                if len(modelos) > 1 and siguiente not in modelos_sin_espera:
+                    logger.warning(
+                        "Cambiando a %s sin esperar: el retryDelay pedido supera la espera máxima",
+                        siguiente,
+                    )
+                    continue
             logger.warning(
                 "Se agotó la espera máxima de %.0f s para Gemini; no se reintenta más",
                 settings.GEMINI_ESPERA_MAXIMA,
@@ -191,6 +203,7 @@ def generar(
         )
         time.sleep(espera)
         espera_restante -= espera
+        modelos_sin_espera.clear()
 
     if mejor_parcial is not None:
         return mejor_parcial

@@ -26,9 +26,11 @@ from src.aplicacion.puertos.salida.repositorio_destinos import RepositorioDestin
 from src.aplicacion.puertos.salida.repositorio_hospedajes import RepositorioHospedajes
 from src.dominio.entidades.analisis_hospedaje import AnalisisHospedaje
 from src.dominio.entidades.criterios_busqueda import CriteriosBusqueda
-from src.dominio.excepciones import LoteIAError
+from src.dominio.excepciones import LoteIAError, PuntoReferenciaNoResueltoError
 from src.dominio.servicios.calculo_distancias import aplicar_distancias
-from src.dominio.servicios.filtros_hospedaje import preseleccionar_candidatos
+from src.dominio.servicios.filtros_hospedaje import (
+    preseleccionar_candidatos_detallado,
+)
 from src.dominio.servicios.ranking import rankear_candidatos
 
 logger = logging.getLogger(__name__)
@@ -71,20 +73,40 @@ class BuscarHospedajes:
         self._velocidad_walking = velocidad_walking
 
     def buscar(self, criterios: CriteriosBusqueda) -> ResultadoBusqueda:
+        # Resolver el punto de referencia antes de gastar una consulta al
+        # proveedor: si no se puede ubicar, se aborta con un error claro.
+        coordenadas, punto_usado = self._resolver_origen(criterios)
+
         hospedajes = self._proveedor.buscar(criterios)
         if not hospedajes:
-            return ResultadoBusqueda(criterios, [])
+            return ResultadoBusqueda(
+                criterios, [], hoteles_encontrados=0,
+            )
 
-        self._calcular_distancias(hospedajes, criterios)
+        if coordenadas is not None:
+            aplicar_distancias(
+                hospedajes, coordenadas,
+                velocidad_auto=self._velocidad_auto,
+                velocidad_transit=self._velocidad_transit,
+                velocidad_walking=self._velocidad_walking,
+            )
+            criterios.punto_referencia_usado = punto_usado
 
         presupuesto = criterios.presupuesto()
         noches = criterios.noches()
-        candidatos_hospedajes, sin_precio, descartados = preseleccionar_candidatos(
-            hospedajes, criterios, presupuesto, noches, self._max_candidatos_ia
+        candidatos_hospedajes, sin_precio, descartes_por_motivo = (
+            preseleccionar_candidatos_detallado(
+                hospedajes, criterios, presupuesto, noches, self._max_candidatos_ia
+            )
         )
+        descartados = sum(descartes_por_motivo.values())
+        encontrados = len(hospedajes)
 
         if descartados:
-            logger.info("Se descartaron %s hoteles por filtros duros", descartados)
+            logger.info(
+                "Se descartaron %s hoteles por filtros duros: %s",
+                descartados, descartes_por_motivo,
+            )
 
         omitidos = max(0, len(sin_precio) - self._max_sin_precio)
 
@@ -102,7 +124,8 @@ class BuscarHospedajes:
             else:
                 logger.warning("Ningún hotel pasó los filtros duros de la búsqueda.")
             return ResultadoBusqueda(
-                criterios, [], sin_precio_mostrados, omitidos, descartados
+                criterios, [], sin_precio_mostrados, omitidos, descartados,
+                descartes_por_motivo, encontrados,
             )
 
         candidatos = [Candidato(hospedaje=h) for h in candidatos_hospedajes]
@@ -115,27 +138,29 @@ class BuscarHospedajes:
             sin_precio_mostrados,
             omitidos,
             descartados,
+            descartes_por_motivo,
+            encontrados,
         )
 
-    def _calcular_distancias(self, hospedajes: list, criterios: CriteriosBusqueda) -> None:
+    def _resolver_origen(
+        self, criterios: CriteriosBusqueda
+    ) -> tuple[tuple[float, float] | None, str | None]:
         try:
             coordenadas, punto_usado = self._coordenadas_origen(criterios)
+        except PuntoReferenciaNoResueltoError:
+            raise
         except Exception as error:
             logger.warning(
                 "No se pudieron resolver las coordenadas de origen: %s",
                 type(error).__name__,
             )
-            return
+            coordenadas, punto_usado = None, None
 
-        if coordenadas is None:
-            return
-        aplicar_distancias(
-            hospedajes, coordenadas,
-            velocidad_auto=self._velocidad_auto,
-            velocidad_transit=self._velocidad_transit,
-            velocidad_walking=self._velocidad_walking,
-        )
-        criterios.punto_referencia_usado = punto_usado
+        if coordenadas is None and criterios.punto_referencia:
+            raise PuntoReferenciaNoResueltoError(
+                criterios.punto_referencia, criterios.ciudad
+            )
+        return coordenadas, punto_usado
 
     def _coordenadas_origen(
         self, criterios: CriteriosBusqueda
@@ -152,7 +177,7 @@ class BuscarHospedajes:
             ):
                 ref = destino.referencia
                 if ref is not None:
-                    return (ref.as_tuple(), f"{criterios.punto_referencia} (guardado)")
+                    return (ref.as_tuple(), criterios.punto_referencia)
 
             coordenadas = self._geocodificador.geocodificar_punto(
                 criterios.punto_referencia, criterios.ciudad, criterios.pais

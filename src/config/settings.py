@@ -63,7 +63,7 @@ SERPAPI_RATE_LIMIT_RPS = 1.0
 SERPAPI_MAX_REINTENTOS = 3
 SERPAPI_BACKOFF_BASE = 0.5
 
-GEMINI_MODELO = "gemini-3.6-flash"
+GEMINI_MODELO = _leer_variable("GEMINI_MODELO", "gemini-3.6-flash")
 # Si el modelo principal agota su cuota (429), se alterna con estos en orden.
 # Configurable en .env con una lista separada por comas.
 GEMINI_MODELOS_FALLBACK = _leer_lista(
@@ -90,6 +90,8 @@ MAX_NOCHES = _leer_entero("MAX_NOCHES", 30)
 MAX_DIAS_ANTELACION = _leer_entero("MAX_DIAS_ANTELACION", 365)
 ADULTOS_POR_DEFECTO = _leer_entero("ADULTOS_POR_DEFECTO", 2)
 NINOS_POR_DEFECTO = _leer_entero("NINOS_POR_DEFECTO", 0)
+# Edad enviada a SerpAPI por cada niño cuando la frase no la especifica.
+EDAD_NINO_POR_DEFECTO = min(17, max(0, _leer_entero("EDAD_NINO_POR_DEFECTO", 10)))
 MASCOTAS_POR_DEFECTO = _leer_booleano("MASCOTAS_POR_DEFECTO", False)
 NOCHES_POR_DEFECTO = _leer_entero("NOCHES_POR_DEFECTO", 2)
 MAX_ADULTOS = _leer_entero("MAX_ADULTOS", 20)

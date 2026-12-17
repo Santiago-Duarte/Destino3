@@ -100,6 +100,48 @@ class TestResumen(unittest.TestCase):
 
         self.assertIn("hasta US$200,00 por toda la estancia (2 noches)", texto)
 
+    def test_punto_referencia_se_muestra_sin_distancia_maxima(self):
+        texto = resumen(espec(punto_referencia="Zona T"))
+
+        self.assertIn("Punto de referencia: Zona T", texto)
+        self.assertNotIn("centro de la ciudad", texto)
+
+    def test_distancia_maxima_usa_punto_referencia_pedido(self):
+        texto = resumen(espec(
+            punto_referencia="Ciudad Amurallada",
+            max_distancia_km=2.0,
+        ))
+
+        self.assertIn("Distancia máxima desde Ciudad Amurallada: 2 km", texto)
+        self.assertNotIn("centro de la ciudad", texto)
+
+    def test_centro_sintetico_no_se_muestra_como_punto_pedido(self):
+        texto = resumen(espec(
+            punto_referencia=None,
+            punto_referencia_usado="centro de la ciudad",
+        ))
+
+        self.assertNotIn("Punto de referencia", texto)
+        self.assertNotIn("centro de la ciudad", texto)
+
+    def test_centro_pedido_explicitamente_si_se_muestra(self):
+        texto = resumen(espec(
+            punto_referencia="centro de la ciudad",
+            punto_referencia_usado="centro de la ciudad",
+        ))
+
+        self.assertIn("Punto de referencia: centro de la ciudad", texto)
+
+    def test_punto_referencia_usado_limpio_prevalece(self):
+        texto = resumen(espec(
+            punto_referencia="Zona T",
+            punto_referencia_usado="Zona T",
+            max_distancia_km=None,
+        ))
+
+        self.assertIn("Punto de referencia: Zona T", texto)
+        self.assertNotIn("guardado", texto)
+
     def test_incluye_filtros_duros_y_avisos(self):
         texto = resumen(espec(
             estrellas_minimas=4,

@@ -59,3 +59,15 @@ class CuotaIAError(LoteIAError):
             "o configurá GEMINI_MODELOS_FALLBACK en .env."
         )
         super().__init__(operacion, detalle)
+
+
+class PuntoReferenciaNoResueltoError(Destino3Error):
+    """El punto de referencia pedido no se pudo ubicar en el mapa."""
+
+    def __init__(self, punto: str, ciudad: str = "") -> None:
+        lugar = f"{punto}, {ciudad}" if ciudad else punto
+        detalle = (
+            f"No se pudo ubicar en el mapa el punto de referencia '{lugar}'. "
+            "Revisa el nombre del lugar o pide la búsqueda solo por ciudad."
+        )
+        super().__init__("Geocodificación", "punto_referencia", detalle)

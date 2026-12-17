@@ -421,3 +421,49 @@ class TestMotorConversacion(unittest.TestCase):
 
         self.assertEqual(turno.estado, EstadoConversacion.CANCELADA)
         self.assertIn("no ha comenzado", turno.mensaje)
+
+
+class TestPresupuestoVagoSinMoneda(unittest.TestCase):
+
+    def _motor(self, *decisiones):
+        return MotorConversacion(
+            InterpretadorFalso(espec(
+                presupuesto_monto=None,
+                presupuesto_sugerido=120,
+                moneda="COP",
+                moneda_explicita=False,
+            ), *decisiones),
+            HOY,
+        )
+
+    def test_pregunta_sugerencia_antes_de_moneda_y_muestra_cop(self):
+        motor = self._motor(decision(accion="confirmar"))
+
+        turno = motor.iniciar("hoteles baratos en Bucaramanga")
+
+        self.assertEqual(turno.campo_pendiente, CampoPendiente.PRESUPUESTO)
+        self.assertIn("$", turno.mensaje)
+        self.assertIn("120", turno.mensaje)
+        self.assertIn("por noche", turno.mensaje)
+
+        turno = motor.responder("dale")
+
+        self.assertEqual(turno.campo_pendiente, CampoPendiente.RESUMEN)
+        self.assertEqual(turno.especificacion.presupuesto_monto, 120)
+        self.assertTrue(turno.especificacion.moneda_explicita)
+        self.assertNotIn("moneda", turno.mensaje.lower())
+
+    def test_monto_explicito_sin_moneda_sigue_preguntando_moneda(self):
+        motor = MotorConversacion(
+            InterpretadorFalso(espec(
+                presupuesto_monto=100,
+                presupuesto_sugerido=None,
+                moneda="COP",
+                moneda_explicita=False,
+            ), decision(moneda="USD", presupuesto_sugerido=80)),
+            HOY,
+        )
+
+        turno = motor.iniciar("hoteles en Medellin hasta 100")
+
+        self.assertEqual(turno.campo_pendiente, CampoPendiente.MONEDA)

@@ -170,6 +170,97 @@ class TestPuntuar(unittest.TestCase):
     @patch("time.sleep")
     @patch("src.services.gemini.settings.GEMINI_API_KEY", "clave-prueba")
     @patch("src.services.gemini.genai.Client")
+    def test_el_prompt_incluye_todos_los_filtros_y_punto_referencia(self, cliente_mock, _sleep):
+        generar = cliente_mock.return_value.models.generate_content
+        generar.return_value = unittest.mock.Mock(
+            text=leer_fixture("gemini_puntuacion_valida.json")
+        )
+        espec = self._espec().model_copy(update={
+            "estrellas_minimas": 4,
+            "rating_minimo": 4.5,
+            "tipo_alojamiento": "hotel",
+            "desayuno_incluido": True,
+            "punto_referencia": "Zona T",
+            "max_distancia_km": 1.5,
+        })
+
+        EvaluadorIA().puntuar(candidatos(), {}, espec)
+
+        prompt = generar.call_args.kwargs["contents"]
+        self.assertIn("Estrellas mínimas: 4", prompt)
+        self.assertIn("Calificación mínima: 4.5", prompt)
+        self.assertIn("Tipo de alojamiento: hotel", prompt)
+        self.assertIn("Desayuno incluido: sí", prompt)
+        self.assertIn("Punto de referencia: Zona T", prompt)
+        self.assertIn("Distancia máxima: 1.5 km desde Zona T", prompt)
+        self.assertNotIn("centro de la ciudad", prompt)
+        self.assertIn("Cubre cada filtro duro activo", prompt)
+        self.assertIn("no lo marques como faltante", prompt)
+        self.assertIn("por construcción cada filtro duro activo se cumple", prompt)
+        self.assertIn("El punto de referencia sin distancia máxima es solo contexto", prompt)
+
+    @patch("time.sleep")
+    @patch("src.services.gemini.settings.GEMINI_API_KEY", "clave-prueba")
+    @patch("src.services.gemini.genai.Client")
+    def test_el_prompt_omite_filtros_no_pedidos(self, cliente_mock, _sleep):
+        generar = cliente_mock.return_value.models.generate_content
+        generar.return_value = unittest.mock.Mock(
+            text=leer_fixture("gemini_puntuacion_valida.json")
+        )
+
+        EvaluadorIA().puntuar(candidatos(), {}, self._espec())
+
+        prompt = generar.call_args.kwargs["contents"]
+        self.assertNotIn("Estrellas mínimas:", prompt)
+        self.assertNotIn("Desayuno incluido:", prompt)
+        self.assertNotIn("Punto de referencia:", prompt)
+
+    @patch("time.sleep")
+    @patch("src.services.gemini.settings.GEMINI_API_KEY", "clave-prueba")
+    @patch("src.services.gemini.genai.Client")
+    def test_prompt_no_presenta_centro_sintetico_como_requisito(
+            self, cliente_mock, _sleep
+    ):
+        generar = cliente_mock.return_value.models.generate_content
+        generar.return_value = unittest.mock.Mock(
+            text=leer_fixture("gemini_puntuacion_valida.json")
+        )
+        espec = self._espec().model_copy(update={
+            "punto_referencia": None,
+            "punto_referencia_usado": "centro de la ciudad",
+        })
+
+        EvaluadorIA().puntuar(candidatos(), {}, espec)
+
+        prompt = generar.call_args.kwargs["contents"]
+        self.assertNotIn("- Punto de referencia: centro de la ciudad", prompt)
+        self.assertIn("desde **centro de la ciudad**", prompt)
+
+    @patch("time.sleep")
+    @patch("src.services.gemini.settings.GEMINI_API_KEY", "clave-prueba")
+    @patch("src.services.gemini.genai.Client")
+    def test_prompt_punto_sin_distancia_es_contexto_no_requisito(
+            self, cliente_mock, _sleep
+    ):
+        generar = cliente_mock.return_value.models.generate_content
+        generar.return_value = unittest.mock.Mock(
+            text=leer_fixture("gemini_puntuacion_valida.json")
+        )
+        espec = self._espec().model_copy(update={
+            "punto_referencia": "Zona T",
+            "max_distancia_km": None,
+        })
+
+        EvaluadorIA().puntuar(candidatos(), {}, espec)
+
+        prompt = generar.call_args.kwargs["contents"]
+        self.assertIn("- Punto de referencia: Zona T", prompt)
+        self.assertIn("solo contexto para las distancias", prompt)
+        self.assertNotIn("Distancia máxima: 1.5", prompt)
+
+    @patch("time.sleep")
+    @patch("src.services.gemini.settings.GEMINI_API_KEY", "clave-prueba")
+    @patch("src.services.gemini.genai.Client")
     def test_el_prompt_distingue_mascotas_desconocidas_de_negadas(self, cliente_mock, _sleep):
         generar = cliente_mock.return_value.models.generate_content
         generar.return_value = unittest.mock.Mock(

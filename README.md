@@ -217,17 +217,25 @@ Los valores de proveedores y comportamiento están en `src/config/settings.py`:
 
 - `SERPAPI_*`: timeout, páginas, resultados, rate limit y reintentos.
 - `GEMINI_*`: modelo, timeout, reintentos, backoff, espera máxima y temperatura.
+  - `GEMINI_MODELO` (en `.env`): modelo principal. Por defecto
+    `gemini-3.6-flash`.
   - `GEMINI_MODELOS_FALLBACK` (en `.env`, separado por comas): modelos a los que
     se cambia si el principal agota su cuota (429). Por defecto
     `gemini-3.5-flash-lite`.
   - `GEMINI_ESPERA_MAXIMA`: segundos que una llamada puede esperar reintentando
     (por defecto 120). Si el `retryDelay` que pide la API supera ese presupuesto,
+    primero se prueba el modelo de respaldo sin esperar; si todos agotan la cuota,
     se corta con un mensaje claro en vez de seguir esperando.
 - `NOMINATIM_*`: URL, timeout, rate limit y `User-Agent` para la geocodificación.
 - `MAX_CANDIDATOS_IA`, `TOP_RESULTADOS`, `SCORE_CUMPLIMIENTO_MINIMO`.
 - `MONEDA_POR_DEFECTO`: moneda cuando la frase no la nombra (COP por defecto).
 - `ADULTOS_POR_DEFECTO`, `NINOS_POR_DEFECTO`, `MASCOTAS_POR_DEFECTO`,
   `NOCHES_POR_DEFECTO`: valores que se muestran en el resumen cuando faltan.
+- `EDAD_NINO_POR_DEFECTO`: edad (0–17) que se envía a SerpAPI por cada niño
+  cuando la frase no especifica edades (10 por defecto).
+- `NOMINATIM_*`: además, si el punto de referencia pedido no se puede geocodificar
+  ni con variantes normalizadas, la búsqueda se detiene con un aviso claro en vez
+  de mostrar resultados vacíos engañosos.
 - `MAX_NOCHES`, `MAX_DIAS_ANTELACION`, `MAX_ADULTOS`, `MAX_NINOS`: límites de
   validación de la búsqueda.
 - `MAX_INTENTOS_ACLARACION`: respuestas consecutivas sin progreso antes de

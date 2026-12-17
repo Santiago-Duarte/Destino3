@@ -453,9 +453,27 @@ class TestConsultarSerpapi(unittest.TestCase):
         self.assertEqual(parametros["check_out_date"], "2026-08-16")
         self.assertEqual(parametros["adults"], 2)
         self.assertEqual(parametros["children"], 0)
+        self.assertNotIn("children_ages", parametros)
         self.assertEqual(parametros["currency"], "USD")
         self.assertEqual(resultado, {"properties": []})
         self.assertEqual(get_mock.call_args.kwargs["timeout"], settings.SERPAPI_TIMEOUT)
+
+    @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
+    @patch("src.services.buscador_serpapi.requests.get")
+    def test_ninos_envia_children_ages_por_cada_nino(self, get_mock):
+        get_mock.return_value = _respuesta_vacia()
+
+        consultar_serpapi(espec_con(ninos=1))
+        parametros = get_mock.call_args.kwargs["params"]
+        self.assertEqual(parametros["children"], 1)
+        self.assertEqual(parametros["children_ages"], str(settings.EDAD_NINO_POR_DEFECTO))
+
+        consultar_serpapi(espec_con(ninos=3))
+        parametros = get_mock.call_args.kwargs["params"]
+        self.assertEqual(
+            parametros["children_ages"],
+            ",".join([str(settings.EDAD_NINO_POR_DEFECTO)] * 3),
+        )
 
     @patch("src.services.buscador_serpapi.settings.SERPAPI_KEY", "clave-prueba")
     @patch("src.services.buscador_serpapi.requests.get")

@@ -215,3 +215,99 @@ def test_sin_precio_no_entra_al_top_pero_se_lista() -> None:
 
     assert [c.hospedaje.nombre for c in resultado.candidatos] == ["Con precio"]
     assert [h.nombre for h in resultado.sin_precio] == ["Sin tarifa"]
+
+
+class GeocodificadorPuntoFalle:
+    def geocodificar(self, ciudad: str, pais: str = "") -> tuple[float, float] | None:
+        return (6.24, -75.58)
+
+    def geocodificar_punto(self, punto: str, ciudad: str, pais: str = "") -> tuple[float, float] | None:
+        return None
+
+
+def test_punto_referencia_no_geocodificado_aborta_sin_persistir_ni_puntuar() -> None:
+    import pytest
+
+    from src.dominio.excepciones import PuntoReferenciaNoResueltoError
+
+    hospedajes = [_hospedaje("Hotel A", "50")]
+    repo_hospedajes = RepositorioHospedajesFake()
+    caso = BuscarHospedajes(
+        proveedor_hoteles=ProveedorFake(hospedajes),
+        repositorio_hospedajes=repo_hospedajes,
+        repositorio_destinos=RepositorioDestinosFake(
+            Destino(ciudad="Medellin", pais="Colombia", id=1,
+                    centro=Coordenadas(6.24, -75.58))
+        ),
+        repositorio_analisis=RepositorioAnalisisFake(),
+        analizador=AnalizadorFake(),
+        puntuador=PuntuadorFake({}),
+        geocodificador=GeocodificadorPuntoFalle(),
+    )
+
+    with pytest.raises(PuntoReferenciaNoResueltoError) as contexto:
+        caso.buscar(_criterios(
+            punto_referencia="Aeropuerto Palonegro",
+            max_distancia_km=5.0,
+        ))
+
+    assert "Aeropuerto Palonegro" in str(contexto.value)
+    assert repo_hospedajes.guardados == []
+
+
+def test_resultado_expone_desglose_de_descartes() -> None:
+    hospedajes = [
+        _hospedaje("Sin distancia", "50", latitud=None, longitud=None),
+        _hospedaje("Lejos", "50", latitud=10.0, longitud=-75.0),
+        _hospedaje("Caro", "150", latitud=6.25, longitud=-75.57),
+    ]
+    caso = _caso_de_uso(
+        hospedajes,
+        destino=Destino(ciudad="Medellin", pais="Colombia", id=1,
+                        centro=Coordenadas(6.24, -75.58)),
+    )
+
+    resultado = caso.buscar(_criterios(
+        presupuesto_monto=Decimal("100"),
+        punto_referencia="Parque",
+        max_distancia_km=2.0,
+    ))
+
+    assert resultado.candidatos == []
+    assert resultado.hoteles_encontrados == 3
+    assert resultado.descartados_por_filtros == 3
+    assert resultado.descartes_por_motivo == {
+        "distancia no verificable": 1,
+        "fuera de la distancia máxima": 1,
+        "fuera de presupuesto": 1,
+    }
+
+
+class ProveedorQueNoDebeLlamarse:
+    def buscar(self, criterios: CriteriosBusqueda):
+        raise AssertionError("No debe consultar el proveedor si el punto no se resuelve")
+
+
+def test_punto_no_resuelto_aborta_antes_de_consultar_proveedor() -> None:
+    import pytest
+
+    from src.dominio.excepciones import PuntoReferenciaNoResueltoError
+
+    caso = BuscarHospedajes(
+        proveedor_hoteles=ProveedorQueNoDebeLlamarse(),
+        repositorio_hospedajes=RepositorioHospedajesFake(),
+        repositorio_destinos=RepositorioDestinosFake(
+            Destino(ciudad="Bucaramanga", pais="Colombia", id=1,
+                    centro=Coordenadas(7.12, -73.12))
+        ),
+        repositorio_analisis=RepositorioAnalisisFake(),
+        analizador=AnalizadorFake(),
+        puntuador=PuntuadorFake({}),
+        geocodificador=GeocodificadorPuntoFalle(),
+    )
+
+    with pytest.raises(PuntoReferenciaNoResueltoError):
+        caso.buscar(_criterios(
+            ciudad="Bucaramanga",
+            punto_referencia="Aeropuerto Palonegro",
+        ))

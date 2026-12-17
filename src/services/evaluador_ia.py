@@ -76,7 +76,8 @@ def _prompt_analisis(resumen_candidatos: list[dict]) -> str:
                 """
 
 
-def _prompt_puntuacion(resumen_candidatos: list[dict], espec: EspecificacionBusqueda) -> str:
+def _especificaciones_usuario(espec: EspecificacionBusqueda) -> list[str]:
+    """Líneas de especificaciones activas que ve el modelo al puntuar."""
     if espec.presupuesto_monto is None:
         presupuesto = "Sin límite declarado"
     else:
@@ -86,39 +87,69 @@ def _prompt_puntuacion(resumen_candidatos: list[dict], espec: EspecificacionBusq
             else "por toda la estancia"
         )
         presupuesto = f"{espec.presupuesto_monto} {espec.moneda} {base}"
-    preferencias = espec.preferencias.strip() or "Ninguna especificada"
     if espec.mascotas is None:
         mascotas = "no especificado"
     else:
         mascotas = "sí" if espec.mascotas else "no"
+    adultos = espec.adultos if espec.adultos is not None else "?"
+    ninos = espec.ninos if espec.ninos is not None else "?"
+    punto_pedido = (espec.punto_referencia or "").strip()
+    punto_usado = (espec.punto_referencia_usado or "").strip()
+    if not punto_pedido and punto_usado.lower() == "centro de la ciudad":
+        punto_usado = ""
+    punto_ref = punto_usado or punto_pedido or "centro de la ciudad"
 
-    # Punto de referencia usado para medir distancias
-    punto_ref = espec.punto_referencia_usado or "centro de la ciudad"
-    distancia_maxima = (
-        f"{espec.max_distancia_km:g} km desde {punto_ref}"
-        if espec.max_distancia_km is not None
-        else "Sin límite declarado"
-    )
+    lineas = [
+        f"- Destino: {espec.destino_completo()}",
+        f"- Ocupación: {adultos} adultos, {ninos} niños",
+        f"- Presupuesto máximo: {presupuesto}",
+        f"- Viaja con mascotas: {mascotas}",
+    ]
+    if espec.estrellas_minimas is not None:
+        lineas.append(f"- Estrellas mínimas: {espec.estrellas_minimas}")
+    if espec.rating_minimo is not None:
+        lineas.append(f"- Calificación mínima: {espec.rating_minimo}")
+    if espec.tipo_alojamiento is not None:
+        tipo = getattr(espec.tipo_alojamiento, "value", espec.tipo_alojamiento)
+        lineas.append(f"- Tipo de alojamiento: {tipo}")
+    if espec.desayuno_incluido is True:
+        lineas.append("- Desayuno incluido: sí")
+    if punto_pedido or punto_usado:
+        lineas.append(f"- Punto de referencia: {punto_ref}")
+    if espec.max_distancia_km is not None:
+        lineas.append(
+            f"- Distancia máxima: {espec.max_distancia_km:g} km desde {punto_ref}"
+        )
+    else:
+        lineas.append("- Distancia máxima: Sin límite declarado")
+    lineas.append(f"- Preferencias: {espec.preferencias.strip() or 'Ninguna especificada'}")
+    return lineas
+
+
+def _prompt_puntuacion(resumen_candidatos: list[dict], espec: EspecificacionBusqueda) -> str:
+    punto_pedido = (espec.punto_referencia or "").strip()
+    punto_usado = (espec.punto_referencia_usado or "").strip()
+    if not punto_pedido and punto_usado.lower() == "centro de la ciudad":
+        punto_usado = ""
+    punto_ref = punto_usado or punto_pedido or "centro de la ciudad"
+    especificaciones = "\n".join(_especificaciones_usuario(espec))
     return f"""
                 Eres un asistente experto en viajes. Puntúa los hoteles de este JSON según lo que pide esta persona:
                 {_json(resumen_candidatos)}
 
                 Especificaciones del usuario:
-                - Destino: {espec.destino_completo()}
-                - Presupuesto máximo: {presupuesto}
-                - Viaja con mascotas: {mascotas}
-                - Distancia máxima: {distancia_maxima}
-                - Preferencias: {preferencias}
+                {especificaciones}
 
                 Instrucciones:
                 1. Responde con exactamente un elemento por cada `hospedaje_id` recibido; no inventes ni omitas ids.
                 2. `score_calidad`: calidad intrínseca del alojamiento del 1 al 10, sin mirar las preferencias.
                 3. `score_cumplimiento`: qué tan bien cumple las especificaciones del usuario, del 1 al 10 (1=no cumple, 10=las cumple todas).
-                4. `requisitos_cumplidos` y `requisitos_faltantes`: textos cortos tomados de las especificaciones, por ejemplo "presupuesto hasta 100 USD" o "cerca del metro". Un hotel que sí cumple debe aparecer en `requisitos_cumplidos`.
+                4. `requisitos_cumplidos` y `requisitos_faltantes`: textos breves como "4+ estrellas", "desayuno incluido", "hasta 100 USD", "admite mascotas" o "cerca del metro"; no copies literalmente las líneas de especificaciones. Cubre cada filtro duro activo y cada preferencia en una de las dos listas.
                 5. Cuando el hotel traiga un `analisis` previo, úselo para responder; no uses información que no esté en los datos de entrada.
-                6. Las distancias y tiempos (`distancia_km`, `tiempo_auto_min`, `tiempo_transit_min`, `tiempo_walking_min`) se miden en línea recta desde **{punto_ref}**. Úsalos como datos objetivos para evaluar cercanía. No inventes distancias ni ubicaciones.
+                6. Las distancias y tiempos (`distancia_km`, `tiempo_auto_min`, `tiempo_transit_min`, `tiempo_walking_min`) se miden en línea recta desde **{punto_ref}**. Úsalos como datos objetivos para evaluar cercanía cuando haya distancia máxima o una preferencia de cercanía; si no, no los conviertas en requisito. No inventes distancias ni ubicaciones.
                 7. `precio_noche`, `precio_total`, `moneda`, `estrellas`, `desayuno_incluido` y `reviews` son datos objetivos: si vienen en null o vacíos, no los inventes ni los supongas.
-                8. Los filtros duros que pediste (estrellas mínimas, rating mínimo, tipo, desayuno incluido, presupuesto y distancia) ya se aplicaron antes de esta llamada; evalúa preferencias, no vuelvas a excluir por ellos.
+                8. Los filtros duros (presupuesto, estrellas, rating, tipo, desayuno, mascotas y distancia máxima) ya se aplicaron antes de esta llamada: por construcción cada filtro duro activo se cumple y debe figurar en `requisitos_cumplidos`; no lo pongas en `requisitos_faltantes`. El punto de referencia sin distancia máxima es solo contexto para las distancias, no un requisito.
+                9. Si la descripción o el análisis previo mencionan explícitamente un atributo equivalente a una preferencia (por ejemplo "frente a la playa" para "vista al mar"), considéralo cumplido y no lo marques como faltante.
                 """
 
 

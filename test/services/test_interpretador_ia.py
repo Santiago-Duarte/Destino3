@@ -690,3 +690,101 @@ class TestContratoDeFrontera(unittest.TestCase):
         datos = RespuestaConversacion.model_validate({"accion": "confirmar"})
 
         self.assertTrue(datos.accion_es(AccionConversacion.CONFIRMAR))
+
+
+@patch("time.sleep")
+@patch("src.services.gemini.settings.GEMINI_API_KEY", "clave-prueba")
+@patch("src.services.gemini.genai.Client")
+class TestFechasDeterministas(unittest.TestCase):
+
+    HOY = date(2026, 12, 17)
+
+    def _interpretar(self, cliente_mock, frase: str, respuesta: Mock):
+        cliente_mock.return_value.models.generate_content.return_value = respuesta
+        return InterpretadorIA().interpretar(frase, hoy=self.HOY)
+
+    def test_fin_de_semana_ignora_un_lunes_del_modelo(self, cliente_mock, _sleep):
+        espec = self._interpretar(
+            cliente_mock,
+            "Quiero un apartamento en Medellín este fin de semana para 4 adultos.",
+            respuesta_con(
+                fecha_entrada="2026-12-18",
+                fecha_salida="2026-12-21",
+            ),
+        )
+
+        self.assertEqual(espec.fecha_entrada, date(2026, 12, 18))
+        self.assertEqual(espec.fecha_salida, date(2026, 12, 20))
+
+    def test_rango_invertido_se_conserva_para_que_la_validacion_lo_rechace(
+            self, cliente_mock, _sleep
+    ):
+        espec = self._interpretar(
+            cliente_mock,
+            "Hoteles en Cartagena del 10 al 8 de enero para 2 adultos.",
+            respuesta_con(
+                fecha_entrada="2027-01-10",
+                fecha_salida="2027-01-18",
+            ),
+        )
+
+        self.assertEqual(espec.fecha_entrada, date(2027, 1, 10))
+        self.assertEqual(espec.fecha_salida, date(2027, 1, 8))
+
+    def test_rango_valido_no_se_toca(self, cliente_mock, _sleep):
+        espec = self._interpretar(
+            cliente_mock,
+            "Hoteles en Cartagena del 8 al 10 de enero para 2 adultos.",
+            respuesta_con(
+                fecha_entrada="2027-01-08",
+                fecha_salida="2027-01-10",
+            ),
+        )
+
+        self.assertEqual(espec.fecha_entrada, date(2027, 1, 8))
+        self.assertEqual(espec.fecha_salida, date(2027, 1, 10))
+
+    def test_el_prompt_incluye_reglas_de_fin_de_semana_y_rangos(self, cliente_mock, _sleep):
+        self._interpretar(
+            cliente_mock,
+            "Hoteles en Medellín este fin de semana",
+            respuesta_con(fecha_entrada="2026-12-18", fecha_salida="2026-12-20"),
+        )
+
+        prompt = cliente_mock.return_value.models.generate_content.call_args.kwargs["contents"]
+        self.assertIn("viernes a domingo", prompt)
+        self.assertIn("no las corrijas", prompt)
+
+    def test_respuesta_con_rango_invertido_tambien_se_corrige(self, cliente_mock, _sleep):
+        cliente_mock.return_value.models.generate_content.return_value = respuesta_conversacion(
+            fecha_entrada="2027-01-10",
+            fecha_salida="2027-01-18",
+            accion="cambiar",
+        )
+        actual = EspecificacionBusqueda(ciudad="Cartagena")
+
+        decision = InterpretadorIA().responder(
+            actual,
+            "mejor del 10 al 8 de enero",
+            hoy=self.HOY,
+        )
+
+        self.assertEqual(decision.fecha_entrada, "2027-01-10")
+        self.assertEqual(decision.fecha_salida, "2027-01-08")
+
+    def test_respuesta_con_fin_de_semana_usa_viernes_a_domingo(self, cliente_mock, _sleep):
+        cliente_mock.return_value.models.generate_content.return_value = respuesta_conversacion(
+            fecha_entrada="2026-12-18",
+            fecha_salida="2026-12-21",
+            accion="cambiar",
+        )
+        actual = EspecificacionBusqueda(ciudad="Medellín")
+
+        decision = InterpretadorIA().responder(
+            actual,
+            "mejor este fin de semana",
+            hoy=self.HOY,
+        )
+
+        self.assertEqual(decision.fecha_entrada, "2026-12-18")
+        self.assertEqual(decision.fecha_salida, "2026-12-20")

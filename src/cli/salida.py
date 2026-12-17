@@ -7,6 +7,7 @@ from src.conversacion.presentacion import (
     formatear_ocupacion,
     formatear_precio,
     formatear_presupuesto,
+    nombre_punto_referencia,
 )
 from src.dominio.servicios.ranking import seleccionar_mejores
 
@@ -31,7 +32,7 @@ def _imprimir_sin_precio(resultado) -> None:
         else "el proveedor no devolvió tarifa"
     )
     print(f"\nSin tarifa disponible ({motivo}):")
-    punto = resultado.especificacion.punto_referencia_usado or "centro"
+    punto = nombre_punto_referencia(resultado.especificacion) or "centro"
     for hospedaje in resultado.sin_precio:
         linea = f"- {hospedaje.nombre} — calificación {_calificacion(hospedaje)}"
         distancia = formatear_distancia(hospedaje, punto)
@@ -49,20 +50,36 @@ def imprimir_resultado(resultado) -> None:
         f"{formatear_fechas(espec)} | {formatear_ocupacion(espec)}"
     )
     print(f"Presupuesto: {formatear_presupuesto(espec)}")
+    punto_ref = nombre_punto_referencia(espec)
     if espec.max_distancia_km is not None:
-        punto = espec.punto_referencia_usado or "centro de la ciudad"
-        print(f"Distancia máxima desde {punto}: {espec.max_distancia_km:g} km")
+        print(
+            f"Distancia máxima desde {punto_ref or 'centro de la ciudad'}: "
+            f"{espec.max_distancia_km:g} km"
+        )
+    elif punto_ref:
+        print(f"Punto de referencia: {punto_ref}")
     print(f"Preferencias: {espec.preferencias or 'ninguna'}")
 
     if not resultado.candidatos:
         if resultado.sin_precio:
             print("\nNingún hotel con tarifa verificable para comparar.")
         elif resultado.descartados_por_filtros:
+            total = (
+                resultado.hoteles_encontrados
+                or resultado.descartados_por_filtros
+            )
             print(
                 "\nNinguno de los "
-                f"{resultado.descartados_por_filtros} hoteles encontrados "
+                f"{total} hoteles encontrados "
                 "cumple con los filtros de la búsqueda."
             )
+            desglose = getattr(resultado, "descartes_por_motivo", None) or {}
+            if desglose:
+                detalle = "; ".join(
+                    f"{cantidad} por {motivo}"
+                    for motivo, cantidad in desglose.items()
+                )
+                print(f"Descartes: {detalle}.")
         else:
             print("\nNo se encontraron hoteles con esa búsqueda.")
         _imprimir_sin_precio(resultado)
@@ -86,7 +103,7 @@ def imprimir_resultado(resultado) -> None:
         lista = resultado.candidatos
 
     noches = espec.noches()
-    punto_referencia = espec.punto_referencia_usado or "centro"
+    punto_referencia = nombre_punto_referencia(espec) or "centro"
     for posicion, candidato in enumerate(lista, start=1):
         hospedaje = candidato.hospedaje
         print(f"{posicion}. {hospedaje.nombre} — "

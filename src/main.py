@@ -6,7 +6,11 @@ from src.cli.prompts import (
     pedir_frase,
 )
 from src.conversacion.motor import MotorConversacion
-from src.exceptions import CuotaIAError, Destino3Error
+from src.exceptions import (
+    CuotaIAError,
+    Destino3Error,
+    PuntoReferenciaNoResueltoError,
+)
 from src.presentacion.cli import imprimir_resultado
 
 logger = logging.getLogger(__name__)
@@ -42,6 +46,9 @@ def main(argv: list[str] | None = None) -> int:
             caso_de_uso=contenedor.buscar_hospedajes
         ).buscar(espec)
     except CuotaIAError as error:
+        print(f"\n{error.detalle}")
+        return 1
+    except PuntoReferenciaNoResueltoError as error:
         print(f"\n{error.detalle}")
         return 1
     except (ValueError, Destino3Error) as error:

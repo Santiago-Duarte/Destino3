@@ -118,3 +118,78 @@ class TestGeocodificar(unittest.TestCase):
 
         sleep_mock.assert_called_once()
         self.assertAlmostEqual(sleep_mock.call_args.args[0], 0.5)
+
+
+class TestGeocodificarPuntoFallback(unittest.TestCase):
+
+    def setUp(self):
+        geocodificador.limpiar_cache()
+
+    def tearDown(self):
+        geocodificador.limpiar_cache()
+
+    @staticmethod
+    def _respuesta(datos):
+        respuesta = Mock()
+        respuesta.json.return_value = datos
+        respuesta.raise_for_status.return_value = None
+        respuesta.status_code = 200
+        return respuesta
+
+    @patch("src.services.geocodificador.requests.get")
+    def test_quita_prefijo_de_metro_y_valida_cercania(self, get_mock):
+        get_mock.side_effect = [
+            self._respuesta([]),
+            self._respuesta([]),
+            self._respuesta([{"lat": "6.2006", "lon": "-75.5637"}]),
+            self._respuesta([{"lat": "6.2442", "lon": "-75.5812"}]),
+        ]
+
+        coordenadas = geocodificador.geocodificar_punto(
+            "estación de metro El Poblado", "Medellín", "Colombia"
+        )
+
+        self.assertEqual(coordenadas, (6.2006, -75.5637))
+        consultas = [llamada.kwargs["params"]["q"] for llamada in get_mock.call_args_list]
+        self.assertEqual(consultas[0], "estación de metro El Poblado, Medellín, Colombia")
+        self.assertEqual(consultas[2], "El Poblado, Medellín, Colombia")
+
+    @patch("src.services.geocodificador.requests.get")
+    def test_aeropuerto_prueba_nombre_internacional(self, get_mock):
+        get_mock.side_effect = [
+            self._respuesta([]),
+            self._respuesta([{"lat": "7.1266", "lon": "-73.1830"}]),
+            self._respuesta([{"lat": "7.1193", "lon": "-73.1228"}]),
+        ]
+
+        coordenadas = geocodificador.geocodificar_punto(
+            "Aeropuerto Palonegro", "Bucaramanga", "Colombia"
+        )
+
+        self.assertEqual(coordenadas, (7.1266, -73.1830))
+        consultas = [llamada.kwargs["params"]["q"] for llamada in get_mock.call_args_list]
+        self.assertIn("Aeropuerto Internacional Palonegro", consultas[1])
+
+    @patch("src.services.geocodificador.requests.get")
+    def test_descarta_fallback_que_queda_lejos_de_la_ciudad(self, get_mock):
+        get_mock.side_effect = [
+            self._respuesta([]),
+            self._respuesta([]),
+            self._respuesta([{"lat": "10.0", "lon": "-75.0"}]),
+            self._respuesta([{"lat": "6.2442", "lon": "-75.5812"}]),
+        ]
+
+        resultado = geocodificador.geocodificar_punto(
+            "estación de metro Remota", "Medellín", "Colombia"
+        )
+
+        self.assertIsNone(resultado)
+
+    @patch("src.services.geocodificador.requests.get")
+    def test_consulta_literal_exitosa_no_llama_al_centro(self, get_mock):
+        get_mock.return_value = self._respuesta([{"lat": "6.25", "lon": "-75.57"}])
+
+        coordenadas = geocodificador.geocodificar_punto("Parque Santander", "Bucaramanga", "Colombia")
+
+        self.assertEqual(coordenadas, (6.25, -75.57))
+        get_mock.assert_called_once()

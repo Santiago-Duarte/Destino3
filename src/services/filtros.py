@@ -203,3 +203,24 @@ def preseleccionar_candidatos(
     ]
     sin_precio = ordenar_sin_precio(resultado.sin_precio)
     return candidatos, sin_precio, len(resultado.descartados)
+
+
+def contar_descartes_por_motivo(descartados: list[tuple[Hospedaje, str]]) -> dict[str, int]:
+    """Agrupa los descartes por motivo, de mayor a menor frecuencia."""
+    conteo: dict[str, int] = {}
+    for _, motivo in descartados:
+        conteo[motivo] = conteo.get(motivo, 0) + 1
+    return dict(sorted(conteo.items(), key=lambda item: (-item[1], item[0])))
+
+
+def preseleccionar_candidatos_detallado(
+        hospedajes: list[Hospedaje],
+        espec: EspecificacionBusqueda,
+) -> tuple[list[Hospedaje], list[Hospedaje], dict[str, int]]:
+    """Como ``preseleccionar_candidatos`` pero con el desglose por motivo."""
+    resultado = filtrar_duros_y_precio(hospedajes, espec)
+    candidatos = ordenar_hospedajes(resultado.cumplen)[
+        : settings.MAX_CANDIDATOS_IA
+    ]
+    sin_precio = ordenar_sin_precio(resultado.sin_precio)
+    return candidatos, sin_precio, contar_descartes_por_motivo(resultado.descartados)

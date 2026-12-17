@@ -1,10 +1,13 @@
 import json
 import logging
+import re
+import unicodedata
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import cast
 
 from src.config import settings
+from src.dominio.servicios.politica_fechas import proximo_fin_de_semana
 from src.models.busqueda import EspecificacionBusqueda
 from src.models.interpretacion import (
     CAMPOS_LIMPIABLES,
@@ -49,7 +52,9 @@ _CAMPOS = f"""
 - `fecha_entrada`, `fecha_salida`: fechas en formato YYYY-MM-DD. Resuelve tú las fechas
   relativas y naturales ("este finde", "el próximo fin de semana", "en dos semanas",
   "una semana", "del 12 al 15", "fin de año", "24 y 25 de diciembre") usando la fecha
-  de hoy. Si solo se menciona un mes o falta un día concreto, deja null; no inventes.
+  de hoy. "fin de semana" o "finde" siempre es de viernes a domingo del próximo fin
+  de semana según la fecha de hoy (nunca lunes). Si solo se menciona un mes o falta
+  un día concreto, deja null; no inventes.
 - `adultos`, `ninos`: número entero; null si no se menciona.
 - `mascotas`: true si viaja con mascotas, false si dice que no, null si no se menciona.
 - `presupuesto_monto`: número si el monto es claro (convierte "200 mil", "1,5 millones",
@@ -83,6 +88,10 @@ Reglas:
   es tu propuesta de máximo por noche cuando el presupuesto es vago.
 - `tipo_alojamiento` debe ser uno de: {", ".join(_TIPOS_ALOJAMIENTO)}; null si no se pide.
 - Si el destino es ambiguo o no se indica, deja `ciudad` vacía.
+- "fin de semana" o "finde" (sin fechas explícitas) es de viernes a domingo del próximo
+  fin de semana según la fecha de hoy; nunca devuelvas un lunes como salida.
+- Si una fecha de salida mencionada es anterior a la de entrada, devuélvelas tal cual
+  (entrada y salida literales); no las corrijas ni las reinterpretes como noches.
 """
 
 
@@ -406,19 +415,131 @@ def aplicar_respuesta(
     return EspecificacionBusqueda(**datos_actuales)
 
 
+_MESES = {
+    "enero": 1,
+    "febrero": 2,
+    "marzo": 3,
+    "abril": 4,
+    "mayo": 5,
+    "junio": 6,
+    "julio": 7,
+    "agosto": 8,
+    "septiembre": 9,
+    "setiembre": 9,
+    "octubre": 10,
+    "noviembre": 11,
+    "diciembre": 12,
+}
+
+_RE_FIN_DE_SEMANA = re.compile(r"\b(fin\s+de\s+semana|finde)\b")
+_RE_MES = re.compile(
+    r"\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|"
+    r"septiembre|setiembre|octubre|noviembre|diciembre)\b"
+)
+_RE_RANGO_DIAS = re.compile(
+    r"\bdel?\s+(\d{1,2})(?:\s+de\s+([a-z]+))?\s+al?\s+"
+    r"(\d{1,2})\s+de\s+([a-z]+)\b"
+)
+_RE_FECHA_EXPLICITA = re.compile(
+    r"\b\d{1,2}\s*(?:de\s+[a-z]+|[/.-]\d)|\b(?:del?|al?)\s+\d{1,2}\b"
+)
+
+
+def _normalizar_frase(texto: str) -> str:
+    sin_tildes = "".join(
+        caracter
+        for caracter in unicodedata.normalize("NFKD", texto.lower())
+        if not unicodedata.combining(caracter)
+    )
+    return " ".join(sin_tildes.split())
+
+
+def _anio_para(fecha: date, hoy: date) -> date:
+    return fecha.replace(year=fecha.year + 1) if fecha < hoy else fecha
+
+
+def _rango_invertido_determinista(
+        texto: str,
+        hoy: date,
+) -> tuple[date, date] | None:
+    """Detecta "del 10 al 8 de enero" y conserva las fechas literales.
+
+    El modelo tiende a "corregir" el rango invirtiéndolo o convertirlo en
+    noches; devolver las fechas tal cual permite que la validación lo rechace.
+    """
+    normalizado = _normalizar_frase(texto)
+    for coincidencia in _RE_RANGO_DIAS.finditer(normalizado):
+        dia_entrada = int(coincidencia.group(1))
+        mes_entrada_texto = coincidencia.group(2)
+        dia_salida = int(coincidencia.group(3))
+        mes_salida_texto = coincidencia.group(4)
+        mes_salida = _MESES.get(mes_salida_texto)
+        mes_entrada = (
+            _MESES.get(mes_entrada_texto)
+            if mes_entrada_texto
+            else mes_salida
+        )
+        if (
+            mes_entrada is None
+            or mes_salida is None
+            or mes_entrada != mes_salida
+            or dia_entrada <= dia_salida
+        ):
+            continue
+        try:
+            entrada = _anio_para(date(hoy.year, mes_entrada, dia_entrada), hoy)
+            salida = _anio_para(date(hoy.year, mes_salida, dia_salida), hoy)
+        except ValueError:
+            continue
+        return entrada, salida
+    return None
+
+
+def _fechas_deterministas(
+        texto: str,
+        hoy: date,
+) -> tuple[date, date] | None:
+    """Fechas que no deben depender de la interpretación del modelo."""
+    normalizado = _normalizar_frase(texto)
+    if _RE_FIN_DE_SEMANA.search(normalizado):
+        tiene_fecha_explicita = bool(_RE_MES.search(normalizado)) or bool(
+            _RE_FECHA_EXPLICITA.search(normalizado)
+        )
+        if not tiene_fecha_explicita:
+            return proximo_fin_de_semana(hoy)
+    return _rango_invertido_determinista(texto, hoy)
+
+
+def _aplicar_fechas_deterministas(
+        espec: EspecificacionBusqueda,
+        texto: str,
+        hoy: date,
+) -> EspecificacionBusqueda:
+    fechas = _fechas_deterministas(texto, hoy)
+    if fechas is None:
+        return espec
+    entrada, salida = fechas
+    return espec.model_copy(update={
+        "fecha_entrada": entrada,
+        "fecha_salida": salida,
+    })
+
+
 class InterpretadorIA:
 
     def __init__(self) -> None:
         self._cliente = gemini.crear_cliente()
 
     def interpretar(self, frase: str, hoy: date | None = None) -> EspecificacionBusqueda:
+        fecha_hoy = hoy or date.today()
         datos = gemini.generar(
             self._cliente,
-            _prompt_frase(frase, hoy or date.today()),
+            _prompt_frase(frase, fecha_hoy),
             InterpretacionFrase,
             "interpretar_frase",
         )
-        return _mapear(datos)
+        espec = _mapear(datos)
+        return _aplicar_fechas_deterministas(espec, frase, fecha_hoy)
 
     def responder(
             self,
@@ -431,12 +552,13 @@ class InterpretadorIA:
             resumen_actual: str = "",
     ) -> RespuestaConversacion:
         """Interpreta la intención y los datos de una respuesta libre."""
-        return gemini.generar(
+        fecha_hoy = hoy or date.today()
+        decision = gemini.generar(
             self._cliente,
             _prompt_respuesta(
                 espec,
                 respuesta,
-                hoy or date.today(),
+                fecha_hoy,
                 estado=estado,
                 campo_pendiente=campo_pendiente,
                 resumen_actual=resumen_actual,
@@ -444,3 +566,15 @@ class InterpretadorIA:
             RespuestaConversacion,
             "responder_conversacion",
         )
+        if not decision.accion_es(AccionConversacion.CANCELAR):
+            fechas = _fechas_deterministas(respuesta, fecha_hoy)
+            if fechas is not None:
+                entrada, salida = fechas
+                cambios: dict[str, object] = {
+                    "fecha_entrada": entrada.isoformat(),
+                    "fecha_salida": salida.isoformat(),
+                }
+                if decision.accion_es(AccionConversacion.CONFIRMAR):
+                    cambios["accion"] = AccionConversacion.CAMBIAR.value
+                decision = decision.model_copy(update=cambios)
+        return decision

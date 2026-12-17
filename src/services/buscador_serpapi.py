@@ -161,6 +161,12 @@ def _parametros_de_busqueda(espec: EspecificacionBusqueda) -> dict[str, str | in
     if max_price is not None:
         parametros["max_price"] = max_price
 
+    hijos = parametros["children"]
+    if isinstance(hijos, int) and hijos > 0:
+        parametros["children_ages"] = ",".join(
+            [str(settings.EDAD_NINO_POR_DEFECTO)] * hijos
+        )
+
     return parametros
 
 

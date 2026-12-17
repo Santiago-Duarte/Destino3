@@ -157,6 +157,9 @@ class MotorConversacion:
                 "presupuesto_monto": self._espec.presupuesto_sugerido,
                 "presupuesto_sugerido": None,
                 "base_presupuesto": BasePresupuesto.NOCHE,
+                # El monto sugerido ya se mostró en la moneda por defecto;
+                # aceptarlo confirma también esa moneda.
+                "moneda_explicita": True,
             })
             self._intentos = 0
             return self._siguiente_turno()
@@ -216,16 +219,18 @@ class MotorConversacion:
             return CampoPendiente.DESTINO
         if error_de_fechas(self._espec, self._hoy) is not None:
             return CampoPendiente.FECHAS
-        if (
-                self._espec.presupuesto_monto is not None
-                or self._espec.presupuesto_sugerido is not None
-        ) and not self._espec.moneda_explicita:
-            return CampoPendiente.MONEDA
+        # Primero se propone/acepta el monto (con la moneda por defecto visible);
+        # solo se pregunta la moneda cuando hay un monto explícito sin moneda.
         if (
                 self._espec.presupuesto_monto is None
                 and self._espec.presupuesto_sugerido is not None
         ):
             return CampoPendiente.PRESUPUESTO
+        if (
+                self._espec.presupuesto_monto is not None
+                and not self._espec.moneda_explicita
+        ):
+            return CampoPendiente.MONEDA
         return None
 
     def _con_defaults(self, espec: EspecificacionBusqueda) -> EspecificacionBusqueda:

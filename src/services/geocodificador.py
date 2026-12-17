@@ -7,15 +7,42 @@ debe envenenar la caché y bloquear búsquedas posteriores.
 """
 
 import logging
+import re
+import unicodedata
 
 import requests
 
 from src.config import settings
+from src.dominio.servicios.calculo_distancias import distancia_haversine
 from src.services._rate_limit import RateLimiter
 
 logger = logging.getLogger(__name__)
 
 _limiter = RateLimiter()
+
+_RADIO_MAXIMO_FALLBACK_KM = 80.0
+_PREFIJOS_METRO = (
+    "estacion de metro",
+    "estacion metro",
+    "estacion de",
+    "estacion",
+)
+_PREFIJOS_AEROPUERTO = (
+    "aeropuerto internacional de",
+    "aeropuerto internacional",
+    "aeropuerto",
+)
+
+
+def _normalizar_texto(texto: str) -> str:
+    """Quita tildes y puntuación y colapsa espacios."""
+    sin_tildes = "".join(
+        caracter
+        for caracter in unicodedata.normalize("NFKD", texto)
+        if not unicodedata.combining(caracter)
+    )
+    limpio = re.sub(r"[^\w\s]", " ", sin_tildes)
+    return " ".join(limpio.split())
 _cache: dict[str, tuple[float, float]] = {}
 
 
@@ -104,6 +131,59 @@ def geocodificar(ciudad: str, pais: str = "") -> tuple[float, float] | None:
     return _geocodificar(_componer(ciudad, pais))
 
 
+def _variantes_de_punto(punto: str) -> list[str]:
+    """Variantes razonables para un punto que Nominatim no resolvió literal."""
+    variantes: list[str] = [punto]
+    normalizado = _normalizar_texto(punto)
+    if normalizado and normalizado.lower() != punto.lower():
+        variantes.append(normalizado)
+
+    base = normalizado or punto
+    minusculas = base.lower()
+    for prefijo in _PREFIJOS_METRO:
+        if minusculas.startswith(prefijo + " "):
+            resto = base[len(prefijo):].strip(" ,.-")
+            if resto:
+                variantes.append(resto)
+            break
+    for prefijo in _PREFIJOS_AEROPUERTO:
+        if minusculas.startswith(prefijo + " "):
+            resto = base[len(prefijo):].strip(" ,.-")
+            if resto:
+                variantes.append(f"Aeropuerto Internacional {resto}")
+                variantes.append(resto)
+            break
+
+    vistas: set[str] = set()
+    unicas: list[str] = []
+    for variante in variantes:
+        clave = variante.lower()
+        if clave and clave not in vistas:
+            vistas.add(clave)
+            unicas.append(variante)
+    return unicas
+
+
+def _consultas_de_punto(
+        punto: str,
+        ciudad: str,
+        pais: str,
+) -> list[str]:
+    consultas: list[str] = []
+    vistas: set[str] = set()
+    variantes = _variantes_de_punto(punto)
+    for indice, variante in enumerate(variantes):
+        candidatas = [_componer(variante, ciudad, pais)]
+        if indice > 0 and variante.lower().startswith("aeropuerto"):
+            candidatas.append(_componer(variante, pais))
+        for consulta in candidatas:
+            clave = consulta.lower()
+            if consulta and clave not in vistas:
+                vistas.add(clave)
+                consultas.append(consulta)
+    return consultas
+
+
 def geocodificar_punto(
         punto: str,
         ciudad: str,
@@ -111,11 +191,26 @@ def geocodificar_punto(
 ) -> tuple[float, float] | None:
     """Devuelve ``(latitud, longitud)`` de ``punto, ciudad[, pais]``.
 
-    Ejemplos de ``punto``: "estación metro Poblado", "aeropuerto JMC",
-    "playa El Rodadero", "centro comercial Santafé".
+    Si la consulta literal no tiene resultados prueba variantes normalizadas
+    (sin tildes, sin prefijos genéricos como "estación de metro" o
+    "aeropuerto") y valida que el resultado no quede lejos de la ciudad.
     """
     punto = (punto or "").strip()
     ciudad = (ciudad or "").strip()
     if not punto or not ciudad:
         return None
-    return _geocodificar(_componer(punto, ciudad, pais))
+
+    for indice, consulta in enumerate(_consultas_de_punto(punto, ciudad, pais)):
+        coordenadas = _geocodificar(consulta)
+        if coordenadas is None:
+            continue
+        if indice == 0:
+            return coordenadas
+        centro = geocodificar(ciudad, pais)
+        if centro is None or distancia_haversine(centro, coordenadas) <= _RADIO_MAXIMO_FALLBACK_KM:
+            return coordenadas
+        logger.warning(
+            "Nominatim devolvió un lugar lejano para %s; se descarta",
+            consulta,
+        )
+    return None
