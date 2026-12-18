@@ -13,4 +13,6 @@ from src.dominio.entidades.hospedaje import Hospedaje
 
 
 class ProveedorHoteles(Protocol):
-    def buscar(self, criterios: CriteriosBusqueda) -> list[Hospedaje]: ...
+    def buscar(
+        self, criterios: CriteriosBusqueda, destino_id: int
+    ) -> list[Hospedaje]: ...

@@ -12,10 +12,7 @@ import logging
 
 from src.aplicacion.dto.candidato import Candidato
 from src.aplicacion.dto.resultado_busqueda import ResultadoBusqueda
-from src.aplicacion.puertos.salida.analizador_hospedajes import (
-    AnalisisHospedajeDTO,
-    AnalizadorHospedajes,
-)
+from src.aplicacion.puertos.salida.analizador_hospedajes import AnalizadorHospedajes
 from src.aplicacion.puertos.salida.geocodificador import Geocodificador
 from src.aplicacion.puertos.salida.proveedor_hoteles import ProveedorHoteles
 from src.aplicacion.puertos.salida.puntuador_hospedajes import (
@@ -26,7 +23,12 @@ from src.aplicacion.puertos.salida.repositorio_destinos import RepositorioDestin
 from src.aplicacion.puertos.salida.repositorio_hospedajes import RepositorioHospedajes
 from src.dominio.entidades.analisis_hospedaje import AnalisisHospedaje
 from src.dominio.entidades.criterios_busqueda import CriteriosBusqueda
-from src.dominio.excepciones import LoteIAError, PuntoReferenciaNoResueltoError
+from src.dominio.entidades.destino import Destino
+from src.dominio.excepciones import (
+    LoteIAError,
+    PersistenciaError,
+    PuntoReferenciaNoResueltoError,
+)
 from src.dominio.servicios.calculo_distancias import aplicar_distancias
 from src.dominio.servicios.filtros_hospedaje import (
     preseleccionar_candidatos_detallado,
@@ -73,11 +75,22 @@ class BuscarHospedajes:
         self._velocidad_walking = velocidad_walking
 
     def buscar(self, criterios: CriteriosBusqueda) -> ResultadoBusqueda:
+        destino = self._repo_destinos.obtener_o_crear(
+            Destino(ciudad=criterios.ciudad, pais=criterios.pais)
+        )
         # Resolver el punto de referencia antes de gastar una consulta al
         # proveedor: si no se puede ubicar, se aborta con un error claro.
-        coordenadas, punto_usado = self._resolver_origen(criterios)
+        coordenadas, punto_usado = self._resolver_origen(criterios, destino)
+        if punto_usado is not None:
+            criterios = criterios.copiar(punto_referencia_usado=punto_usado)
 
-        hospedajes = self._proveedor.buscar(criterios)
+        if destino.id is None:
+            raise PersistenciaError(
+                "PostgreSQL",
+                "obtener_o_crear_destino",
+                "El destino no tiene identificador tras persistirse",
+            )
+        hospedajes = self._proveedor.buscar(criterios, destino.id)
         if not hospedajes:
             return ResultadoBusqueda(
                 criterios, [], hoteles_encontrados=0,
@@ -90,7 +103,6 @@ class BuscarHospedajes:
                 velocidad_transit=self._velocidad_transit,
                 velocidad_walking=self._velocidad_walking,
             )
-            criterios.punto_referencia_usado = punto_usado
 
         presupuesto = criterios.presupuesto()
         noches = criterios.noches()
@@ -143,10 +155,10 @@ class BuscarHospedajes:
         )
 
     def _resolver_origen(
-        self, criterios: CriteriosBusqueda
+        self, criterios: CriteriosBusqueda, destino: Destino
     ) -> tuple[tuple[float, float] | None, str | None]:
         try:
-            coordenadas, punto_usado = self._coordenadas_origen(criterios)
+            coordenadas, punto_usado = self._coordenadas_origen(criterios, destino)
         except PuntoReferenciaNoResueltoError:
             raise
         except Exception as error:
@@ -163,12 +175,8 @@ class BuscarHospedajes:
         return coordenadas, punto_usado
 
     def _coordenadas_origen(
-        self, criterios: CriteriosBusqueda
+        self, criterios: CriteriosBusqueda, destino: Destino
     ) -> tuple[tuple[float, float] | None, str | None]:
-        destino = self._repo_destinos.obtener_por_ciudad_pais(criterios.ciudad, criterios.pais)
-        if destino is None:
-            return (None, None)
-
         if criterios.punto_referencia:
             if (
                 destino.tiene_referencia()
@@ -209,12 +217,7 @@ class BuscarHospedajes:
         for c in candidatos:
             analisis = guardados.get(id_de(c))
             if analisis is not None:
-                c.analisis = AnalisisHospedajeDTO(
-                    hospedaje_id=analisis.hospedaje_id,
-                    resumen=analisis.resumen_ejecutivo,
-                    fuertes=analisis.puntos_fuertes,
-                    debiles=analisis.puntos_debiles,
-                )
+                c.analisis = analisis
 
         sin_analisis = [c for c in candidatos if c.analisis is None]
         if not sin_analisis:
@@ -226,19 +229,10 @@ class BuscarHospedajes:
             logger.warning("No se pudo analizar el lote de candidatos: %s", error)
             return
 
-        por_hospedaje: dict[int, AnalisisHospedajeDTO] = {}
-        for item in lote:
-            por_hospedaje[item.hospedaje_id] = item
-
-        nuevos = [
-            AnalisisHospedaje(
-                resumen_ejecutivo=item.resumen_ejecutivo,
-                puntos_fuertes=item.puntos_fuertes,
-                puntos_debiles=item.puntos_debiles,
-                hospedaje_id=item.hospedaje_id,
-            )
-            for item in por_hospedaje.values()
-        ]
+        por_hospedaje: dict[int, AnalisisHospedaje] = {
+            item.hospedaje_id: item for item in lote
+        }
+        nuevos = list(por_hospedaje.values())
         if not nuevos:
             return
 
@@ -247,9 +241,9 @@ class BuscarHospedajes:
             analisis.id = id_generado
 
         for c in sin_analisis:
-            dto = por_hospedaje.get(id_de(c))
-            if dto is not None:
-                c.analisis = dto
+            analisis = por_hospedaje.get(id_de(c))
+            if analisis is not None:
+                c.analisis = analisis
 
     def _puntuar(self, candidatos: list[Candidato], criterios: CriteriosBusqueda) -> None:
         def id_de(c: Candidato) -> int:

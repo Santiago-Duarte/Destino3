@@ -1,8 +1,11 @@
+"""Tests para la capa de presentación de la conversación."""
+
 import unittest
 from datetime import date
+from decimal import Decimal
 
-from src.conversacion.modelos import CampoPendiente
-from src.conversacion.presentacion import (
+from src.aplicacion.dto.turno_conversacion import CampoPendiente
+from src.aplicacion.presentacion.conversacion import (
     formatear_distancia,
     formatear_fechas,
     formatear_ocupacion,
@@ -11,12 +14,13 @@ from src.conversacion.presentacion import (
     mensaje_reintento,
     resumen,
 )
-from src.models.busqueda import EspecificacionBusqueda
-from src.models.hospedaje import Hospedaje
-from src.models.tipos import BasePresupuesto
+from src.dominio.entidades.criterios_busqueda import CriteriosBusqueda
+from src.dominio.entidades.hospedaje import Hospedaje
+from src.dominio.objetos_valor.moneda import Moneda
+from src.dominio.objetos_valor.tipos import BasePresupuesto
 
 
-def espec(**cambios) -> EspecificacionBusqueda:
+def criterios(**cambios) -> CriteriosBusqueda:
     datos = {
         "ciudad": "Medellin",
         "pais": "Colombia",
@@ -25,20 +29,32 @@ def espec(**cambios) -> EspecificacionBusqueda:
         "adultos": 2,
         "ninos": 0,
         "mascotas": False,
-        "presupuesto_monto": 100,
-        "moneda": "USD",
+        "presupuesto_monto": Decimal("100"),
+        "moneda": Moneda("USD"),
         "moneda_explicita": True,
         "base_presupuesto": BasePresupuesto.NOCHE,
         "preferencias": "cerca del metro",
+        "max_distancia_km": None,
+        "punto_referencia": None,
+        "estrellas_minimas": None,
+        "desayuno_incluido": None,
+        "tipo_alojamiento": None,
+        "rating_minimo": None,
+        "avisos": [],
+        "punto_referencia_usado": None,
     }
     datos.update(cambios)
-    return EspecificacionBusqueda(**datos)
+    if isinstance(datos["moneda"], str):
+        datos["moneda"] = Moneda(datos["moneda"])
+    if isinstance(datos["base_presupuesto"], str):
+        datos["base_presupuesto"] = BasePresupuesto(datos["base_presupuesto"])
+    return CriteriosBusqueda(**datos)
 
 
 class TestResumen(unittest.TestCase):
 
     def test_incluye_destino_fechas_ocupacion_y_presupuesto(self):
-        texto = resumen(espec())
+        texto = resumen(criterios())
 
         self.assertIn("Medellin, Colombia", texto)
         self.assertIn("vie 04/12 → dom 06/12 (2 noches)", texto)
@@ -47,18 +63,18 @@ class TestResumen(unittest.TestCase):
         self.assertIn("Preferencias: cerca del metro", texto)
 
     def test_destino_sin_pais_no_muestra_coma_colgante(self):
-        texto = resumen(espec(pais=""))
+        texto = resumen(criterios(pais=""))
 
         self.assertIn("Destino: Medellin\n", texto)
         self.assertNotIn("Medellin,", texto)
 
     def test_ocupacion_en_singular(self):
-        texto = resumen(espec(adultos=1, ninos=1))
+        texto = resumen(criterios(adultos=1, ninos=1))
 
         self.assertIn("1 adulto, 1 niño, sin mascotas", texto)
 
     def test_sin_presupuesto_ni_preferencias(self):
-        texto = resumen(espec(
+        texto = resumen(criterios(
             presupuesto_monto=None,
             preferencias="",
             mascotas=True,
@@ -69,45 +85,45 @@ class TestResumen(unittest.TestCase):
         self.assertNotIn("Preferencias:", texto)
 
     def test_fechas_sin_definir(self):
-        texto = resumen(espec(fecha_entrada=None, fecha_salida=None))
+        texto = resumen(criterios(fecha_entrada=None, fecha_salida=None))
 
         self.assertIn("fechas sin definir", texto)
 
     def test_mascotas_desconocidas_no_se_afirman_como_negadas(self):
-        texto = resumen(espec(mascotas=None))
+        texto = resumen(criterios(mascotas=None))
 
         self.assertIn("mascotas no especificadas", texto)
         self.assertNotIn("sin mascotas", texto)
         self.assertIn(
             "mascotas no especificadas",
-            formatear_ocupacion(espec(mascotas=None)),
+            formatear_ocupacion(criterios(mascotas=None)),
         )
 
     def test_incluye_la_distancia_maxima_cuando_se_pide(self):
-        texto = resumen(espec(max_distancia_km=1.5))
+        texto = resumen(criterios(max_distancia_km=1.5))
 
         self.assertIn("Distancia máxima desde", texto)
         self.assertIn("1.5 km", texto)
 
     def test_sin_distancia_maxima_no_la_menciona(self):
-        self.assertNotIn("Distancia máxima", resumen(espec()))
+        self.assertNotIn("Distancia máxima", resumen(criterios()))
 
     def test_presupuesto_total_se_muestra_por_estancia(self):
-        texto = resumen(espec(
+        texto = resumen(criterios(
             presupuesto_monto=200,
-            base_presupuesto=BasePresupuesto.TOTAL,
+            base_presupuesto="total",
         ))
 
         self.assertIn("hasta US$200,00 por toda la estancia (2 noches)", texto)
 
     def test_punto_referencia_se_muestra_sin_distancia_maxima(self):
-        texto = resumen(espec(punto_referencia="Zona T"))
+        texto = resumen(criterios(punto_referencia="Zona T"))
 
         self.assertIn("Punto de referencia: Zona T", texto)
         self.assertNotIn("centro de la ciudad", texto)
 
     def test_distancia_maxima_usa_punto_referencia_pedido(self):
-        texto = resumen(espec(
+        texto = resumen(criterios(
             punto_referencia="Ciudad Amurallada",
             max_distancia_km=2.0,
         ))
@@ -116,7 +132,7 @@ class TestResumen(unittest.TestCase):
         self.assertNotIn("centro de la ciudad", texto)
 
     def test_centro_sintetico_no_se_muestra_como_punto_pedido(self):
-        texto = resumen(espec(
+        texto = resumen(criterios(
             punto_referencia=None,
             punto_referencia_usado="centro de la ciudad",
         ))
@@ -125,7 +141,7 @@ class TestResumen(unittest.TestCase):
         self.assertNotIn("centro de la ciudad", texto)
 
     def test_centro_pedido_explicitamente_si_se_muestra(self):
-        texto = resumen(espec(
+        texto = resumen(criterios(
             punto_referencia="centro de la ciudad",
             punto_referencia_usado="centro de la ciudad",
         ))
@@ -133,7 +149,7 @@ class TestResumen(unittest.TestCase):
         self.assertIn("Punto de referencia: centro de la ciudad", texto)
 
     def test_punto_referencia_usado_limpio_prevalece(self):
-        texto = resumen(espec(
+        texto = resumen(criterios(
             punto_referencia="Zona T",
             punto_referencia_usado="Zona T",
             max_distancia_km=None,
@@ -143,7 +159,7 @@ class TestResumen(unittest.TestCase):
         self.assertNotIn("guardado", texto)
 
     def test_incluye_filtros_duros_y_avisos(self):
-        texto = resumen(espec(
+        texto = resumen(criterios(
             estrellas_minimas=4,
             desayuno_incluido=True,
             avisos=["Moneda no reconocida: dinero."],
@@ -157,14 +173,24 @@ class TestFormatearFechas(unittest.TestCase):
 
     def test_resume_fechas_y_noches(self):
         self.assertEqual(
-            formatear_fechas(espec()),
+            formatear_fechas(criterios()),
             "vie 04/12 → dom 06/12 (2 noches)",
         )
 
     def test_sin_fechas(self):
         self.assertEqual(
-            formatear_fechas(espec(fecha_entrada=None, fecha_salida=None)),
+            formatear_fechas(criterios(fecha_entrada=None, fecha_salida=None)),
             "fechas sin definir",
+        )
+
+    def test_tambien_funciona_con_textos_iso(self):
+        class _FechasISO:
+            fecha_entrada = "2026-12-04"
+            fecha_salida = "2026-12-06"
+
+        self.assertEqual(
+            formatear_fechas(_FechasISO()),
+            "vie 04/12 → dom 06/12 (2 noches)",
         )
 
 
@@ -215,7 +241,7 @@ class TestFormatearDistancia(unittest.TestCase):
 class TestMensajes(unittest.TestCase):
 
     def test_presupuesto_sugerido_pregunta_abierta(self):
-        texto = mensaje_presupuesto_sugerido(espec(
+        texto = mensaje_presupuesto_sugerido(criterios(
             presupuesto_monto=None,
             presupuesto_sugerido=80,
         ))
@@ -226,7 +252,7 @@ class TestMensajes(unittest.TestCase):
         self.assertNotIn("[S/n]", texto)
 
     def test_reintento_del_resumen_no_ofrece_opciones_cerradas(self):
-        texto = mensaje_reintento(CampoPendiente.RESUMEN, espec())
+        texto = mensaje_reintento(CampoPendiente.RESUMEN, criterios())
 
         self.assertIn("Dímelo con tus palabras", texto)
         self.assertNotIn("[S/n]", texto)
@@ -234,7 +260,7 @@ class TestMensajes(unittest.TestCase):
     def test_reintento_de_fechas_incluye_el_error(self):
         texto = mensaje_reintento(
             CampoPendiente.FECHAS,
-            espec(),
+            criterios(),
             "La salida debe ser posterior a la entrada.",
         )
 
@@ -243,5 +269,9 @@ class TestMensajes(unittest.TestCase):
 
     def test_mensaje_pendiente_de_destino(self):
         self.assertIn("destino", mensaje_pendiente(
-            CampoPendiente.DESTINO, espec(ciudad="")
+            CampoPendiente.DESTINO, criterios(ciudad="")
         ).lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -10,13 +10,13 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from src.aplicacion.casos_uso.buscar_hospedajes import BuscarHospedajes
-from src.aplicacion.puertos.salida.analizador_hospedajes import AnalisisHospedajeDTO
-from src.aplicacion.puertos.salida.puntuador_hospedajes import PuntuacionHospedajeDTO
+from src.dominio.entidades.analisis_hospedaje import AnalisisHospedaje
 from src.dominio.entidades.criterios_busqueda import CriteriosBusqueda
 from src.dominio.entidades.destino import Destino
 from src.dominio.entidades.hospedaje import Hospedaje
 from src.dominio.objetos_valor.coordenadas import Coordenadas
 from src.dominio.objetos_valor.moneda import Moneda
+from src.dominio.objetos_valor.puntuacion import Puntuacion
 from src.dominio.objetos_valor.tipos import BasePresupuesto
 
 HOY = date(2025, 12, 1)
@@ -60,7 +60,10 @@ class ProveedorFake:
     def __init__(self, hospedajes: list[Hospedaje]) -> None:
         self._hospedajes = hospedajes
 
-    def buscar(self, criterios: CriteriosBusqueda) -> list[Hospedaje]:
+    def buscar(
+        self, criterios: CriteriosBusqueda, destino_id: int
+    ) -> list[Hospedaje]:
+        self.destino_id = destino_id
         return list(self._hospedajes)
 
 
@@ -81,14 +84,18 @@ class RepositorioDestinosFake:
     def __init__(self, destino: Destino | None) -> None:
         self._destino = destino
 
-    def guardar(self, destino: Destino) -> int:
-        return 1
+    def guardar(self, destino: Destino) -> Destino:
+        destino.id = destino.id or 1
+        return destino
 
     def obtener_por_ciudad_pais(self, ciudad: str, pais: str) -> Destino | None:
         return self._destino
 
-    def obtener_o_crear(self, destino: Destino) -> int:
-        return 1
+    def obtener_o_crear(self, destino: Destino) -> Destino:
+        if self._destino is not None:
+            return self._destino
+        destino.id = 1
+        return destino
 
     def actualizar_coordenadas(self, destino_id: int, latitud: float, longitud: float) -> None:
         pass
@@ -112,13 +119,13 @@ class RepositorioAnalisisFake:
 
 
 class AnalizadorFake:
-    def analizar(self, hospedajes: list[Hospedaje]) -> list[AnalisisHospedajeDTO]:
+    def analizar(self, hospedajes: list[Hospedaje]) -> list[AnalisisHospedaje]:
         return [
-            AnalisisHospedajeDTO(
+            AnalisisHospedaje(
                 hospedaje_id=h.id or 0,
-                resumen=f"Resumen de {h.nombre}",
-                fuertes="Cerca del metro",
-                debiles="Pocas amenidades",
+                resumen_ejecutivo=f"Resumen de {h.nombre}",
+                puntos_fuertes="Cerca del metro",
+                puntos_debiles="Pocas amenidades",
             )
             for h in hospedajes
         ]
@@ -128,12 +135,12 @@ class PuntuadorFake:
     def __init__(self, puntajes: dict[str, tuple[int, int]]) -> None:
         self._puntajes = puntajes
 
-    def puntuar(self, hospedajes, analisis, criterios) -> list[PuntuacionHospedajeDTO]:
+    def puntuar(self, hospedajes, analisis, criterios) -> list[Puntuacion]:
         resultado = []
         for h in hospedajes:
             calidad, cumplimiento = self._puntajes.get(h.nombre, (5, 5))
             resultado.append(
-                PuntuacionHospedajeDTO(
+                Puntuacion(
                     hospedaje_id=h.id or 0,
                     score_calidad=calidad,
                     score_cumplimiento=cumplimiento,
@@ -284,7 +291,7 @@ def test_resultado_expone_desglose_de_descartes() -> None:
 
 
 class ProveedorQueNoDebeLlamarse:
-    def buscar(self, criterios: CriteriosBusqueda):
+    def buscar(self, criterios: CriteriosBusqueda, destino_id: int):
         raise AssertionError("No debe consultar el proveedor si el punto no se resuelve")
 
 

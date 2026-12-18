@@ -8,15 +8,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from src.aplicacion.puertos.salida.analizador_hospedajes import AnalisisHospedajeDTO
-from src.aplicacion.puertos.salida.puntuador_hospedajes import PuntuacionHospedajeDTO
+from src.dominio.entidades.analisis_hospedaje import AnalisisHospedaje
 from src.dominio.entidades.hospedaje import Hospedaje
+from src.dominio.objetos_valor.puntuacion import Puntuacion
 
 
 @dataclass
 class Candidato:
     hospedaje: Hospedaje
-    analisis: AnalisisHospedajeDTO | None = None
+    analisis: AnalisisHospedaje | None = None
     score_calidad: int | None = None
     score_cumplimiento: int | None = None
     requisitos_cumplidos: list[str] = field(default_factory=list)
@@ -24,7 +24,7 @@ class Candidato:
 
     @classmethod
     def desde_puntuacion(
-        cls, hospedaje: Hospedaje, puntuacion: PuntuacionHospedajeDTO
+        cls, hospedaje: Hospedaje, puntuacion: Puntuacion
     ) -> Candidato:
         return cls(
             hospedaje=hospedaje,
