@@ -1,7 +1,7 @@
 import unittest
 from decimal import Decimal
 
-from src.services.montos import formatear_monto
+from src.dominio.objetos_valor.montos import formatear_monto
 
 
 class TestFormatearMonto(unittest.TestCase):
