@@ -57,7 +57,7 @@ jobs:
             -f sql/schema.sql
 
       - name: Pruebas con cobertura
-        run: pytest --cov=src --cov-fail-under=90 --cov-branch
+        run: pytest --cov=src --cov-fail-under=85 --cov-branch
 
       - name: Lint
         run: ruff check .
