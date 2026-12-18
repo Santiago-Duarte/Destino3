@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
-from datetime import date
 from decimal import Decimal
 
 import pytest
 
 from src.dominio.objetos_valor.coordenadas import Coordenadas
-from src.dominio.objetos_valor.dinero import Dinero
-from src.dominio.objetos_valor.estancia import Estancia
 from src.dominio.objetos_valor.moneda import Moneda
 from src.dominio.objetos_valor.precio_estancia import PrecioEstancia
 from src.dominio.objetos_valor.presupuesto import Presupuesto
@@ -34,27 +31,6 @@ class TestCoordenadas:
         c = Coordenadas(1.0, 2.0)
         with pytest.raises(FrozenInstanceError):
             c.latitud = 5.0  # type: ignore[misc]
-
-
-class TestDinero:
-    def test_valido(self) -> None:
-        d = Dinero(Decimal("100"), Moneda("USD"))
-        assert d.monto == Decimal("100")
-
-    def test_rechaza_bool(self) -> None:
-        with pytest.raises(ValueError):
-            Dinero(True, Moneda("USD"))  # type: ignore[arg-type]
-
-    def test_rechaza_negativo(self) -> None:
-        with pytest.raises(ValueError, match="positivo"):
-            Dinero(Decimal("-1"), Moneda("USD"))
-
-    def test_desde_crudo_none_devuelve_none(self) -> None:
-        assert Dinero.desde_crudo(None, "USD") is None
-
-    def test_desde_crudo_moneda_invalida_lanza(self) -> None:
-        with pytest.raises(ValueError, match="Moneda"):
-            Dinero.desde_crudo(100, "XYZ")
 
 
 class TestPrecioEstancia:
@@ -110,16 +86,7 @@ class TestPresupuesto:
         precio = PrecioEstancia(None, None, Moneda("USD"), None, False)
         assert p.cumple(precio, 2) == CumplePresupuesto.DESCONOCIDO
 
-
-class TestEstancia:
-    def test_valida(self) -> None:
-        e = Estancia(date(2025, 12, 12), date(2025, 12, 15), 2, 0, False)
-        assert e.noches() == 3
-
-    def test_salida_anterior_lanza(self) -> None:
-        with pytest.raises(ValueError, match="posterior"):
-            Estancia(date(2025, 12, 15), date(2025, 12, 12), 2, 0, False)
-
-    def test_es_pasada(self) -> None:
-        e = Estancia(date(2020, 1, 1), date(2020, 1, 3), 2, 0, False)
-        assert e.es_pasada(date.today())
+    @pytest.mark.parametrize("monto", [None, True, Decimal("0"), Decimal("-5"), "x"])
+    def test_monto_invalido_lanza(self, monto) -> None:
+        with pytest.raises(ValueError):
+            Presupuesto(monto, Moneda("USD"), BasePresupuesto.NOCHE)

@@ -1,7 +1,6 @@
 """Objeto de valor PrecioEstancia.
 
 Noche/total, moneda, impuestos y si es estimado. Inmutable.
-Reemplaza a ``src/services/precios.py::PrecioEstancia``.
 """
 
 from __future__ import annotations

@@ -1,10 +1,7 @@
 """Entidad CriteriosBusqueda.
 
-Lo que la persona pidió, ya normalizado. Reemplaza a
-``src/models/busqueda.py::EspecificacionBusqueda`` pero sin Pydantic ni settings.
-
-Se mantiene compatible en campos y métodos públicos para que la fachada
-``src/models/busqueda.py`` pueda reexportarlo sin romper los ~20 consumidores.
+Lo que la persona pidió, ya normalizado. Sin Pydantic ni settings: es la única
+representación en memoria de los criterios a lo largo del flujo.
 """
 
 from __future__ import annotations
@@ -52,8 +49,7 @@ class CriteriosBusqueda:
     tipo_alojamiento: TipoAlojamiento | None = None
     rating_minimo: Decimal | None = None
 
-    # Campo interno: se rellena en el orquestador tras calcular distancias.
-    # Se mantiene aquí temporalmente para compatibilidad con la fachada.
+    # Campo interno: lo rellena el caso de uso tras calcular distancias.
     punto_referencia_usado: str | None = None
 
     def __post_init__(self) -> None:

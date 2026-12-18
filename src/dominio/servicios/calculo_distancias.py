@@ -1,7 +1,6 @@
 """Servicio de dominio: cálculo de distancias y tiempos.
 
 Haversine + estimación por velocidad media urbana. Puro: sin I/O ni settings.
-Reemplaza a ``src/services/distancias.py``.
 """
 
 from __future__ import annotations
@@ -45,19 +44,14 @@ def aplicar_distancias(
 ) -> None:
     """Completa ``distancia_km`` y los tiempos de cada hospedaje con coordenadas.
 
-    Muta los objetos para no romper las referencias del orquestador.
+    Muta los objetos para no romper las referencias del caso de uso.
     Los hospedajes sin coordenadas se dejan intactos.
     """
     for hospedaje in hospedajes:
         coordenadas = hospedaje.coordenadas()
         if coordenadas is None:
             continue
-        # Aceptar tanto Coordenadas (dominio) como tuple (legacy).
-        if hasattr(coordenadas, "as_tuple"):
-            destino = coordenadas.as_tuple()
-        else:
-            destino = coordenadas
-        distancia = distancia_haversine(origen, destino)
+        distancia = distancia_haversine(origen, coordenadas.as_tuple())
         hospedaje.distancia_km = round(distancia, 2)
         hospedaje.tiempo_auto_min = estimar_tiempo_minutos(distancia, velocidad_auto)
         hospedaje.tiempo_transit_min = estimar_tiempo_minutos(distancia, velocidad_transit)

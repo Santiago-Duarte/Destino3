@@ -1,7 +1,6 @@
 """Excepciones de dominio de Destino3.
 
 Jerarquía raíz de errores del negocio. Sin dependencias externas.
-``src/exceptions/`` queda como fachada que reexporta estos símbolos.
 """
 
 from __future__ import annotations

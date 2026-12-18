@@ -1,21 +1,31 @@
 """Objeto de valor Presupuesto.
 
 Monto, moneda y base (noche/total). Permite comparar contra un precio.
-Reemplaza la lógica de ``src/models/busqueda.py`` (presupuesto_noche/total)
-y ``src/services/precios.py::cumple_presupuesto``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from src.dominio.objetos_valor.dinero import _a_decimal_positivo
 from src.dominio.objetos_valor.moneda import Moneda
 from src.dominio.objetos_valor.precio_estancia import PrecioEstancia
 from src.dominio.objetos_valor.tipos import BasePresupuesto, CumplePresupuesto
 
 _CENTIMO = Decimal("0.01")
+
+
+def _a_decimal_positivo(valor: object) -> Decimal:
+    """Convierte a ``Decimal`` rechazando booleanos, NaN, infinitos y <= 0."""
+    if valor is None or isinstance(valor, bool):
+        raise ValueError("El presupuesto requiere un número")
+    try:
+        numero = valor if isinstance(valor, Decimal) else Decimal(str(valor))
+    except (InvalidOperation, TypeError, ValueError) as error:
+        raise ValueError(f"Presupuesto inválido: {valor!r}") from error
+    if not numero.is_finite() or numero <= 0:
+        raise ValueError(f"El presupuesto debe ser positivo: {valor!r}")
+    return numero
 
 
 @dataclass(frozen=True)

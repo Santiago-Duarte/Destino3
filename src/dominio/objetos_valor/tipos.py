@@ -14,6 +14,22 @@ MONEDAS_SOPORTADAS: frozenset[str] = frozenset(
     {"USD", "EUR", "COP", "MXN", "BRL", "GBP", "ARS", "CLP", "PEN"}
 )
 
+# Monedas que no usan decimales en su representación habitual (ej. COP, CLP).
+MONEDAS_SIN_DECIMALES: frozenset[str] = frozenset({"COP", "CLP"})
+
+# Símbolo visual para cada moneda (usado en formateo de consola).
+SIMBOLOS_MONEDA: dict[str, str] = {
+    "USD": "US$",
+    "EUR": "€",
+    "COP": "COP $",
+    "MXN": "MX$",
+    "BRL": "R$",
+    "GBP": "£",
+    "ARS": "ARS $",
+    "CLP": "CLP $",
+    "PEN": "S/",
+}
+
 
 class BasePresupuesto(StrEnum):
     """Sobre qué se aplica el monto que dijo la persona."""

@@ -29,6 +29,10 @@ class Destino:
         object.__setattr__(self, "pais", (self.pais or "").strip())
         if not ciudad:
             raise ValueError("La ciudad del destino es obligatoria")
+        punto = self.punto_referencia_usado
+        if isinstance(punto, str):
+            punto = punto.strip() or None
+        object.__setattr__(self, "punto_referencia_usado", punto)
 
     def tiene_referencia(self) -> bool:
         return self.referencia is not None
