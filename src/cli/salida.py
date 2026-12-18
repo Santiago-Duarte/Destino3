@@ -1,7 +1,6 @@
 """Impresión del resultado de la búsqueda en la terminal."""
 
-from src.config import settings
-from src.conversacion.presentacion import (
+from src.aplicacion.presentacion.conversacion import (
     formatear_distancia,
     formatear_fechas,
     formatear_ocupacion,
@@ -9,6 +8,7 @@ from src.conversacion.presentacion import (
     formatear_presupuesto,
     nombre_punto_referencia,
 )
+from src.config import settings
 from src.dominio.servicios.ranking import seleccionar_mejores
 
 NOTA_PRECIO_REFERENCIAL = (
@@ -73,7 +73,7 @@ def imprimir_resultado(resultado) -> None:
                 f"{total} hoteles encontrados "
                 "cumple con los filtros de la búsqueda."
             )
-            desglose = getattr(resultado, "descartes_por_motivo", None) or {}
+            desglose = resultado.descartes_por_motivo
             if desglose:
                 detalle = "; ".join(
                     f"{cantidad} por {motivo}"

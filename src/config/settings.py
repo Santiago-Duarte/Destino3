@@ -1,6 +1,6 @@
 import os
 
-from src.models.tipos import MONEDAS_SOPORTADAS
+from src.dominio.objetos_valor.tipos import MONEDAS_SOPORTADAS
 
 # src/config/__init__.py carga el .env antes de importar este módulo.
 

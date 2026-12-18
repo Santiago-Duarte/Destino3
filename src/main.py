@@ -5,13 +5,16 @@ from src.cli.prompts import (
     ejecutar_conversacion,
     pedir_frase,
 )
-from src.conversacion.motor import MotorConversacion
-from src.exceptions import (
+from src.cli.salida import imprimir_resultado
+from src.dominio.excepciones import (
     CuotaIAError,
     Destino3Error,
     PuntoReferenciaNoResueltoError,
 )
-from src.presentacion.cli import imprimir_resultado
+from src.infraestructura.configuracion.contenedor import (
+    construir_contenedor,
+    crear_motor_conversacion,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,21 +33,14 @@ def main(argv: list[str] | None = None) -> int:
     if frase is None:
         return 1
 
-    from src.infraestructura.configuracion.contenedor import construir_contenedor
-    from src.orchestrator.orquestador_integracion import OrquestadorIntegracion
-    from src.services.interpretador_ia import InterpretadorIA
-
     try:
-        interpretador = InterpretadorIA()
-        motor = MotorConversacion(interpretador)
-        espec = ejecutar_conversacion(motor, frase)
-        if espec is None:
+        motor = crear_motor_conversacion()
+        criterios = ejecutar_conversacion(motor, frase)
+        if criterios is None:
             return 1
 
         contenedor = construir_contenedor()
-        resultado = OrquestadorIntegracion(
-            caso_de_uso=contenedor.buscar_hospedajes
-        ).buscar(espec)
+        resultado = contenedor.buscar_hospedajes.buscar(criterios)
     except CuotaIAError as error:
         print(f"\n{error.detalle}")
         return 1
