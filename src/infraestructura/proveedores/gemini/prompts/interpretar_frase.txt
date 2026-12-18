@@ -1,0 +1,8 @@
+Hoy es {{fecha_hoy}}.
+
+Interpreta la siguiente frase de una persona que busca alojamiento:
+"{{frase}}"
+
+Devuelve JSON con:
+{{campos}}
+{{reglas}}

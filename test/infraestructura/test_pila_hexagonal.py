@@ -1,21 +1,24 @@
-"""Prueba de humo de la pila hexagonal completa.
+"""Prueba de humo de la pila hexagonal completa (integración).
 
 Ensambla el caso de uso con los adaptadores reales de infraestructura y dobles
-solo en el borde legacy (proveedor, repositorios y evaluador). Demuestra que el
-flujo dominio -> puertos -> adaptadores funciona de punta a punta.
+solo en el borde externo (proveedor, evaluador). Demuestra que el flujo
+dominio -> puertos -> adaptadores funciona de punta a punta.
+
+Requiere base de datos real: ejecutar con REQUIRE_DB_TESTS=1
 """
 
 from __future__ import annotations
 
+import os
 from datetime import date, timedelta
 from decimal import Decimal
+from unittest.mock import Mock
+
+import pytest
 
 from src.aplicacion.casos_uso.buscar_hospedajes import BuscarHospedajes
 from src.dominio.entidades.criterios_busqueda import CriteriosBusqueda
 from src.dominio.objetos_valor.moneda import Moneda
-from src.infraestructura.persistencia.postgres.mapeadores import (
-    hospedaje_a_legacy,
-)
 from src.infraestructura.persistencia.postgres.repositorio_analisis import (
     RepositorioAnalisisPostgres,
 )
@@ -26,77 +29,24 @@ from src.infraestructura.persistencia.postgres.repositorio_hospedajes import (
     RepositorioHospedajesPostgres,
 )
 from src.infraestructura.proveedores.gemini.adaptador_evaluador import EvaluadorGemini
+from src.infraestructura.proveedores.gemini.cliente import ClienteGemini
+from src.infraestructura.proveedores.gemini.schemas import (
+    AnalisisIAOutput,
+    LoteAnalisisIA,
+    LotePuntuacionesIA,
+    PuntuacionIAOutput,
+)
 from src.infraestructura.proveedores.serpapi.adaptador_proveedor_hoteles import (
     ProveedorSerpApi,
 )
 
+# Saltar si no hay BD de test configurada
+pytestmark = pytest.mark.skipif(
+    not os.getenv("REQUIRE_DB_TESTS"),
+    reason="Requiere base de datos de test (REQUIRE_DB_TESTS=1)",
+)
+
 HOY = date(2025, 12, 1)
-
-
-class _LegacyHospedajes:
-    def guardar_lote(self, hospedajes):
-        return list(range(1, len(hospedajes) + 1))
-
-    def obtener_por_destino(self, destino_id):
-        return []
-
-
-class _LegacyDestinos:
-    def guardar(self, destino):
-        return 1
-
-    def obtener_por_ciudad_pais(self, ciudad, pais):
-        return None
-
-    def obtener_o_crear(self, destino):
-        return 1
-
-    def actualizar_coordenadas(self, destino_id, latitud, longitud):
-        pass
-
-    def actualizar_coordenadas_referencia(self, destino_id, latitud, longitud, punto):
-        pass
-
-
-class _LegacyAnalisis:
-    def guardar_lote(self, analisis):
-        return list(range(100, 100 + len(analisis)))
-
-    def obtener_por_hospedajes(self, ids):
-        return {}
-
-
-class _Evaluador:
-    def analizar(self, hospedajes):
-        from types import SimpleNamespace
-
-        return SimpleNamespace(
-            analisis=[
-                SimpleNamespace(
-                    hospedaje_id=h.id,
-                    resumen_ejecutivo=f"Resumen {h.nombre}",
-                    puntos_fuertes="F",
-                    puntos_debiles="D",
-                )
-                for h in hospedajes
-            ]
-        )
-
-    def puntuar(self, hospedajes, analisis, espec):
-        from types import SimpleNamespace
-
-        return SimpleNamespace(
-            puntuaciones=[
-                SimpleNamespace(
-                    hospedaje_id=h.id,
-                    score_calidad=8,
-                    score_cumplimiento=10 if i == 0 else 6,
-                    requisitos_cumplidos=["presupuesto"],
-                    requisitos_faltantes=[],
-                )
-                for i, h in enumerate(hospedajes)
-            ]
-        )
 
 
 class _Geocodificador:
@@ -121,41 +71,83 @@ def _criterios() -> CriteriosBusqueda:
     )
 
 
-def test_pila_hexagonal_completa(monkeypatch) -> None:
-    from src.dominio.entidades.hospedaje import Hospedaje
+def _cliente_evaluador_fake() -> Mock:
+    """Cliente fake que devuelve respuestas predefinidas."""
+    cliente = Mock(spec=ClienteGemini)
 
-    def _legacy(nombre: str, precio: str) -> object:
-        return hospedaje_a_legacy(
-            Hospedaje(
-                nombre=nombre,
-                tipo="hotel",
-                destino_id=1,
-                precio_noche=Decimal(precio),
-                precio_total=Decimal(precio) * 3,
-                moneda=Moneda("USD"),
-                precio_con_impuestos=True,
-                precio_noches=3,
+    def generar_analisis(prompt, schema, operacion, hospedaje_ids=None):
+        if operacion == "analizar":
+            ids = hospedaje_ids or {1, 2}
+            return LoteAnalisisIA(
+                analisis=[
+                    AnalisisIAOutput(
+                        hospedaje_id=id_,
+                        resumen_ejecutivo=f"Resumen Hotel {id_}",
+                        puntos_fuertes="F",
+                        puntos_debiles="D",
+                    )
+                    for id_ in sorted(ids)
+                ]
             )
-        )
+        elif operacion == "puntuar":
+            ids = hospedaje_ids or {1, 2}
+            return LotePuntuacionesIA(
+                puntuaciones=[
+                    PuntuacionIAOutput(
+                        hospedaje_id=id_,
+                        score_calidad=8,
+                        score_cumplimiento=10 if i == 0 else 6,
+                        requisitos_cumplidos=["presupuesto"],
+                        requisitos_faltantes=[],
+                    )
+                    for i, id_ in enumerate(sorted(ids))
+                ]
+            )
+        raise ValueError(f"Operación desconocida: {operacion}")
+
+    cliente.generar.side_effect = generar_analisis
+    return cliente
+
+
+def test_pila_hexagonal_completa(monkeypatch) -> None:
+
+    evaluador = EvaluadorGemini(cliente=_cliente_evaluador_fake())
+
+    # Mock the internal _pedir_pagina to return fake properties
+    def _propiedad_fake(nombre: str, precio: str) -> dict:
+        return {
+            "name": nombre,
+            "type": "hotel",
+            "property_token": f"token-{nombre}",
+            "overall_rating": 4.5,
+            "description": "Nice hotel",
+            "address": "Calle 1",
+            "link": "https://hotel.example",
+            "gps_coordinates": {"latitude": 6.24, "longitude": -75.58},
+            "extracted_hotel_class": 4,
+            "amenities": ["Free breakfast"],
+            "reviews": 100,
+            "rate_per_night": {"extracted_after_taxes_fees": float(precio)},
+            "total_rate": {"extracted_after_taxes_fees": float(precio) * 3},
+        }
+
+    propiedades_fake = [_propiedad_fake("Hotel A", "50"), _propiedad_fake("Hotel B", "80")]
+
+    def mock_pedir_pagina(parametros):
+        return {"properties": propiedades_fake}
 
     monkeypatch.setattr(
-        "src.infraestructura.proveedores.serpapi.adaptador_proveedor_hoteles.buscar_hospedajes",
-        lambda espec: [_legacy("Hotel A", "50"), _legacy("Hotel B", "80")],
+        "src.infraestructura.proveedores.serpapi.adaptador_proveedor_hoteles._pedir_pagina",
+        mock_pedir_pagina,
     )
 
     caso = BuscarHospedajes(
         proveedor_hoteles=ProveedorSerpApi(),
-        repositorio_hospedajes=RepositorioHospedajesPostgres(
-            repositorio=_LegacyHospedajes()  # type: ignore[arg-type]
-        ),
-        repositorio_destinos=RepositorioDestinosPostgres(
-            repositorio=_LegacyDestinos()  # type: ignore[arg-type]
-        ),
-        repositorio_analisis=RepositorioAnalisisPostgres(
-            repositorio=_LegacyAnalisis()  # type: ignore[arg-type]
-        ),
-        analizador=EvaluadorGemini(evaluador=_Evaluador()),  # type: ignore[arg-type]
-        puntuador=EvaluadorGemini(evaluador=_Evaluador()),  # type: ignore[arg-type]
+        repositorio_hospedajes=RepositorioHospedajesPostgres(),
+        repositorio_destinos=RepositorioDestinosPostgres(),
+        repositorio_analisis=RepositorioAnalisisPostgres(),
+        analizador=evaluador,
+        puntuador=evaluador,
         geocodificador=_Geocodificador(),
     )
 

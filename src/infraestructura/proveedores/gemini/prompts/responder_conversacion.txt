@@ -1,0 +1,37 @@
+Hoy es {{fecha_hoy}}.
+
+Estamos completando esta búsqueda de alojamiento:
+{{busqueda_json}}
+
+Resumen que vio la persona:
+{{resumen_actual}}
+
+La persona respondió: "{{respuesta}}"
+
+{{contexto_respuesta}}
+
+Devuelve JSON con:
+- `accion`: una de {{acciones}}.
+  - "confirmar": acepta la propuesta o el resumen sin cambiar ni añadir datos.
+  - "cambiar": aporta, corrige o quita cualquier dato, aunque empiece por "sí".
+  - "cancelar": pide explícitamente cancelar o dejar la búsqueda.
+  - "sin_limite": pide buscar sin límite de presupuesto.
+  - "rechazar": dice "no" sin aclarar qué cambiar, o rechaza el máximo sugerido
+    sin dar otro monto ni pedir sin límite.
+  - "sin_entender": no se puede determinar la intención.
+{{campos}}
+- `campos_a_limpiar`: lista de campos que la persona pidió quitar. Solo estos:
+  {{campos_limpiables}}.
+  Si no pide quitar nada, deja [].
+{{reglas}}
+- Si hay cualquier cambio o limpieza, `accion` debe ser "cambiar", aunque la
+  respuesta empiece por "sí".
+- Si `accion` es "cancelar", no devuelvas cambios ni limpiezas.
+- Si `accion` es "confirmar", deja los campos de la búsqueda en null/"" y
+  `campos_a_limpiar` en [].
+- Una respuesta "no" sola no cancela: usa "rechazar".
+- "sin límite", "no importa el precio" o "lo que sea" usa "sin_limite".
+- Resuelve fechas relativas usando la fecha de hoy, igual que en la frase inicial.
+- No devuelvas `moneda` salvo que la respuesta mencione una moneda explícitamente.
+- Si la respuesta aclara la moneda y todavía no hay un monto claro, vuelve a proponer
+  `presupuesto_sugerido` en esa moneda; no reutilices una propuesta hecha en otra moneda.

@@ -1,204 +1,219 @@
-import unittest
+"""Integración del adaptador PostgreSQL de destinos."""
+
+from __future__ import annotations
+
 import uuid
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
-from src.models.destino import Destino
-from src.repositories.destino_repository import DestinoRepository
-from test.caso_prueba_bd import BaseDBTestCase
+import pytest
+
+from src.dominio.entidades.destino import Destino
+from src.dominio.objetos_valor.coordenadas import Coordenadas
+from src.infraestructura.persistencia.postgres.repositorio_destinos import (
+    RepositorioDestinosPostgres,
+)
 
 
-class TestDestinoRepository(BaseDBTestCase):
-    def _datos_destino(self, ciudad="Medellin", pais="Colombia"):
-        return f"{ciudad}_{uuid.uuid4().hex}", pais
+def _ciudad_unica(nombre: str = "Medellin") -> str:
+    return f"{nombre}_{uuid.uuid4().hex}"
 
-    def _ids_destinos(self):
-        return {destino.id for destino in self.destino_repo.obtener_todos()}
 
-    def _destinos_creados(self, ids):
-        ids = set(ids)
-        return [destino for destino in self.destino_repo.obtener_todos() if destino.id in ids]
+def test_guardar_y_obtener_destino(db):
+    ciudad, pais = _ciudad_unica(), "Colombia"
+    guardado = db.crear_destino(ciudad=ciudad, pais=pais)
 
-    def test_guardar_y_obtener_destino(self):
-        ciudad, pais = self._datos_destino()
-        destino_id = self.crear_destino(ciudad=ciudad, pais=pais)
+    assert guardado.id is not None
+    leido = db.destino_repo.obtener_por_ciudad_pais(ciudad, pais)
+    assert leido is not None
+    assert leido.id == guardado.id
+    assert leido.ciudad == ciudad
+    assert leido.pais == pais
+    assert leido.centro is None
 
-        destinos = self._destinos_creados([destino_id])
 
-        self.assertEqual(len(destinos), 1)
-        destino = destinos[0]
-        self.assertEqual(destino.id, destino_id)
-        self.assertEqual(destino.ciudad, ciudad)
-        self.assertEqual(destino.pais, pais)
+def test_guardar_y_obtener_centro_y_referencia(db):
+    ciudad = _ciudad_unica()
+    guardado = db.crear_destino(
+        ciudad=ciudad,
+        latitud=6.2442,
+        longitud=-75.5812,
+        referencia=Coordenadas(6.25, -75.57),
+        punto_referencia_usado="  Zona T  ",
+    )
 
-    def test_guardar_y_obtener_coordenadas(self):
-        ciudad, pais = self._datos_destino()
-        destino_id = self.crear_destino(
+    leido = db.destino_repo.obtener_por_ciudad_pais(ciudad, "Colombia")
+    assert leido is not None
+    assert leido.id == guardado.id
+    assert leido.centro == Coordenadas(6.2442, -75.5812)
+    assert leido.referencia == Coordenadas(6.25, -75.57)
+    assert leido.punto_referencia_usado == "Zona T"
+
+
+def test_obtener_por_ciudad_pais_es_case_insensitive_y_trim(db):
+    ciudad = _ciudad_unica("Ciudad de México")
+    db.crear_destino(ciudad=ciudad, pais="México")
+
+    leido = db.destino_repo.obtener_por_ciudad_pais(
+        f"  {ciudad.lower()}  ", "  méxico  "
+    )
+    assert leido is not None
+    assert leido.ciudad == ciudad
+    assert leido.pais == "México"
+
+
+def test_obtener_por_ciudad_pais_inexistente_o_vacia_devuelve_none(db):
+    assert db.destino_repo.obtener_por_ciudad_pais("NoExiste", "Nada") is None
+    assert db.destino_repo.obtener_por_ciudad_pais("", "Colombia") is None
+    assert db.destino_repo.obtener_por_ciudad_pais("   ", "Colombia") is None
+
+
+def test_pais_vacio_es_opcional(db):
+    ciudad = _ciudad_unica()
+    guardado = db.crear_destino(ciudad=ciudad, pais="")
+
+    leido = db.destino_repo.obtener_por_ciudad_pais(ciudad, "")
+    assert leido is not None
+    assert leido.id == guardado.id
+    assert leido.pais == ""
+
+
+def test_actualizar_coordenadas(db):
+    destino = db.crear_destino(ciudad=_ciudad_unica())
+
+    db.destino_repo.actualizar_coordenadas(destino.id, 6.2442, -75.5812)
+
+    leido = db.destino_repo.obtener_por_ciudad_pais(destino.ciudad, destino.pais)
+    assert leido is not None
+    assert leido.centro == Coordenadas(6.2442, -75.5812)
+
+
+def test_actualizar_coordenadas_referencia(db):
+    destino = db.crear_destino(ciudad=_ciudad_unica())
+
+    db.destino_repo.actualizar_coordenadas_referencia(
+        destino.id, 6.25, -75.57, "Zona T"
+    )
+
+    leido = db.destino_repo.obtener_por_ciudad_pais(destino.ciudad, destino.pais)
+    assert leido is not None
+    assert leido.referencia == Coordenadas(6.25, -75.57)
+    assert leido.punto_referencia_usado == "Zona T"
+
+
+def test_obtener_o_crear_crea_y_devuelve_destino_con_id(db):
+    ciudad = _ciudad_unica("medellin")
+    nuevo = Destino(
+        ciudad=f"  {ciudad}  ",
+        pais="  Colombia  ",
+        centro=Coordenadas(6.2442, -75.5812),
+        referencia=Coordenadas(6.25, -75.57),
+        punto_referencia_usado="Metro",
+    )
+
+    resultado = db.destino_repo.obtener_o_crear(nuevo)
+
+    assert isinstance(resultado, Destino)
+    assert isinstance(resultado.id, int)
+    leido = db.destino_repo.obtener_por_ciudad_pais(ciudad, "Colombia")
+    assert leido is not None
+    assert leido.id == resultado.id
+    assert leido.ciudad == ciudad
+    assert leido.pais == "Colombia"
+    assert leido.centro == Coordenadas(6.2442, -75.5812)
+    assert leido.referencia == Coordenadas(6.25, -75.57)
+    assert leido.punto_referencia_usado == "Metro"
+
+
+def test_obtener_o_crear_dos_veces_devuelve_el_mismo_destino(db):
+    ciudad = _ciudad_unica()
+
+    primero = db.destino_repo.obtener_o_crear(Destino(ciudad=ciudad, pais="Colombia"))
+    segundo = db.destino_repo.obtener_o_crear(
+        Destino(ciudad=ciudad.lower(), pais="colombia")
+    )
+
+    assert primero.id == segundo.id
+    assert segundo.ciudad == ciudad
+
+
+def test_obtener_o_crear_completa_coordenadas_faltantes(db):
+    ciudad = _ciudad_unica()
+    existente = db.crear_destino(ciudad=ciudad, pais="Colombia")
+    assert existente.centro is None
+
+    resultado = db.destino_repo.obtener_o_crear(
+        Destino(
             ciudad=ciudad,
-            pais=pais,
-            latitud=6.2442,
-            longitud=-75.5812,
+            pais="Colombia",
+            centro=Coordenadas(6.2442, -75.5812),
+            referencia=Coordenadas(6.25, -75.57),
+            punto_referencia_usado="Zona T",
         )
+    )
 
-        destino = self._destinos_creados([destino_id])[0]
-
-        self.assertEqual(destino.coordenadas(), (6.2442, -75.5812))
-
-    def test_obtener_por_ciudad_pais(self):
-        ciudad, pais = self._datos_destino("Medellin", "Colombia")
-        destino_id = self.crear_destino(
-            ciudad=ciudad,
-            pais=pais,
-            latitud=6.2442,
-            longitud=-75.5812,
-        )
-
-        destino = self.destino_repo.obtener_por_ciudad_pais(ciudad, pais)
-
-        self.assertIsNotNone(destino)
-        self.assertEqual(destino.id, destino_id)
-        self.assertEqual(destino.coordenadas(), (6.2442, -75.5812))
-
-    def test_obtener_por_ciudad_pais_inexistente_devuelve_none(self):
-        self.assertIsNone(
-            self.destino_repo.obtener_por_ciudad_pais("NoExiste", "Nada")
-        )
-
-    def test_obtener_por_ciudad_vacia_devuelve_none(self):
-        self.assertIsNone(self.destino_repo.obtener_por_ciudad_pais("", "Colombia"))
-
-    def test_pais_vacio_es_opcional(self):
-        ciudad, _ = self._datos_destino("Medellin", "")
-        destino_id = self.crear_destino(ciudad=ciudad, pais="")
-
-        destino = self.destino_repo.obtener_por_ciudad_pais(ciudad, "")
-
-        self.assertIsNotNone(destino)
-        self.assertEqual(destino.id, destino_id)
-        self.assertEqual(destino.pais, "")
-
-    def test_actualizar_coordenadas(self):
-        ciudad, pais = self._datos_destino()
-        destino_id = self.crear_destino(ciudad=ciudad, pais=pais)
-
-        self.destino_repo.actualizar_coordenadas(destino_id, 6.2442, -75.5812)
-
-        destino = self._destinos_creados([destino_id])[0]
-        self.assertEqual(destino.coordenadas(), (6.2442, -75.5812))
-
-    def test_obtener_o_crear_completa_coordenadas_faltantes(self):
-        ciudad, pais = self._datos_destino()
-        destino_id = self.crear_destino(ciudad=ciudad, pais=pais)
-
-        self.destino_repo.obtener_o_crear(Destino(
-            ciudad=ciudad,
-            pais=pais,
-            latitud=6.2442,
-            longitud=-75.5812,
-        ))
-
-        destino = self._destinos_creados([destino_id])[0]
-        self.assertEqual(destino.coordenadas(), (6.2442, -75.5812))
-
-    def test_obtener_destinos_sin_registros(self):
-        self.assertEqual(self.destino_repo.obtener_todos(), [])
-
-    def test_obtener_destinos_con_varios_registros(self):
-        datos = [
-            self._datos_destino("Medellin", "Colombia"),
-            self._datos_destino("Bogota", "Colombia"),
-            self._datos_destino("Buenos Aires", "Argentina"),
-        ]
-        ids = [self.crear_destino(ciudad=ciudad, pais=pais) for ciudad, pais in datos]
-
-        destinos = self._destinos_creados(ids)
-
-        self.assertEqual(len(destinos), 3)
-        self.assertEqual({d.ciudad for d in destinos}, {ciudad for ciudad, _ in datos})
-
-    def test_guardar_destino_con_caracteres_especiales(self):
-        ciudad, pais = self._datos_destino("Ciudad de México", "México")
-        destino_id = self.crear_destino(ciudad=ciudad, pais=pais)
-
-        destinos = self._destinos_creados([destino_id])
-
-        self.assertEqual(len(destinos), 1)
-        self.assertEqual(destinos[0].ciudad, ciudad)
-        self.assertEqual(destinos[0].pais, pais)
-
-    def test_guardar_destino_invalido_lanza_value_error_y_no_guarda(self):
-        ids_antes = self._ids_destinos()
-
-        with self.assertRaises(ValueError):
-            self.destino_repo.guardar(Destino(ciudad=None, pais="Colombia"))
-
-        self.assertEqual(self._ids_destinos(), ids_antes)
-
-    def test_crear_destino_cuando_no_existe(self):
-        ciudad, pais = self._datos_destino("medellin", "colombia")
-        nuevo_destino = Destino(ciudad=ciudad, pais=pais)
-
-        resultado = self.destino_repo.obtener_o_crear(nuevo_destino)
-        destinos = self._destinos_creados([resultado])
-
-        self.assertIsInstance(resultado, int)
-        self.assertEqual(len(destinos), 1)
-        self.assertEqual(destinos[0].ciudad, ciudad)
-        self.assertEqual(destinos[0].pais, pais)
-
-    def test_llamar_dos_veces_la_misma_ciudad_devuelve_el_mismo_id(self):
-        ciudad, pais = self._datos_destino()
-        nuevo_destino = Destino(ciudad=ciudad, pais=pais)
-
-        resultado1 = self.destino_repo.obtener_o_crear(nuevo_destino)
-        resultado2 = self.destino_repo.obtener_o_crear(nuevo_destino)
-
-        self.assertEqual(len(self._destinos_creados([resultado1])), 1)
-        self.assertEqual(resultado1, resultado2)
-
-    def test_obtener_o_crear_con_ciudad_invalida_lanza_value_error(self):
-        ids_antes = self._ids_destinos()
-
-        with self.assertRaises(ValueError):
-            self.destino_repo.obtener_o_crear(Destino(ciudad=None, pais="Colombia"))
-        with self.assertRaises(ValueError):
-            self.destino_repo.obtener_o_crear(Destino(ciudad="", pais="Colombia"))
-
-        self.assertEqual(self._ids_destinos(), ids_antes)
-
-    def test_obtener_o_crear_con_solo_espacios_lanza_value_error(self):
-        ids_antes = self._ids_destinos()
-
-        with self.assertRaises(ValueError):
-            self.destino_repo.obtener_o_crear(Destino(ciudad="   ", pais="Colombia"))
-
-        self.assertEqual(self._ids_destinos(), ids_antes)
-
-    def test_obtener_o_crear_conserva_el_formato_de_ciudad_y_pais(self):
-        ciudad, pais = self._datos_destino("MEdellin", "CoLombia")
-        nuevo_destino = Destino(f" {ciudad}  ", f" {pais}  ")
-
-        destino_id = self.destino_repo.obtener_o_crear(nuevo_destino)
-
-        resultado = self._destinos_creados([destino_id])
-
-        self.assertEqual(resultado[0].ciudad, ciudad)
-        self.assertEqual(resultado[0].pais, pais)
+    assert resultado.id == existente.id
+    assert resultado.centro == Coordenadas(6.2442, -75.5812)
+    assert resultado.referencia == Coordenadas(6.25, -75.57)
+    leido = db.destino_repo.obtener_por_ciudad_pais(ciudad, "Colombia")
+    assert leido.centro == Coordenadas(6.2442, -75.5812)
 
 
-class TestObtenerOCrearDestinoCarrera(unittest.TestCase):
-    """Otra transacción inserta el destino entre el SELECT inicial y el INSERT."""
+def test_obtener_o_crear_no_pisa_coordenadas_existentes(db):
+    ciudad = _ciudad_unica()
+    existente = db.crear_destino(
+        ciudad=ciudad, latitud=1.0, longitud=2.0
+    )
 
-    @patch("src.repositories.base_repository.BaseRepository._obtener_conexion")
-    def test_devuelve_el_id_que_inserto_la_otra_transaccion(self, obtener_conexion):
-        conexion = MagicMock()
-        cursor = MagicMock()
-        obtener_conexion.return_value = conexion
-        conexion.cursor.return_value = cursor
-        cursor.fetchone.side_effect = [None, None, (99,)]
+    resultado = db.destino_repo.obtener_o_crear(
+        Destino(ciudad=ciudad, pais="Colombia", centro=Coordenadas(9.0, 9.0))
+    )
 
-        repo = DestinoRepository()
-        resultado = repo.obtener_o_crear(Destino(ciudad="Medellin", pais="Colombia"))
-
-        self.assertEqual(resultado, 99)
+    assert resultado.id == existente.id
+    assert resultado.centro == Coordenadas(1.0, 2.0)
+    assert resultado.referencia is None
 
 
+def test_obtener_o_crear_valida_ciudad_vacia(db):
+    invalido = Destino(ciudad="Medellin", pais="Colombia")
+    invalido.ciudad = "   "
+
+    with pytest.raises(ValueError):
+        db.destino_repo.obtener_o_crear(invalido)
+
+
+def test_obtener_o_crear_resuelve_carrera_entre_transacciones(monkeypatch):
+    conexion = MagicMock()
+    cursor = MagicMock()
+    conexion.cursor.return_value = cursor
+    # 1) SELECT inicial no encuentra, 2) INSERT choca con otra transacción,
+    # 3) SELECT final devuelve la fila creada por la otra transacción.
+    cursor.fetchone.side_effect = [
+        None,
+        None,
+        (99, "Medellin", "Colombia", None, None, None, None, None),
+    ]
+    monkeypatch.setattr(
+        "src.infraestructura.persistencia.postgres.conexion.obtener_conexion",
+        lambda: conexion,
+    )
+
+    resultado = RepositorioDestinosPostgres().obtener_o_crear(
+        Destino(ciudad="Medellin", pais="Colombia")
+    )
+
+    assert resultado.id == 99
+    assert resultado.ciudad == "Medellin"
+    conexion.commit.assert_called()
+    conexion.close.assert_called()
+
+
+def test_obtener_por_ciudad_pais_no_abre_transaccion_si_ciudad_vacia(monkeypatch):
+    creada = MagicMock()
+    monkeypatch.setattr(
+        "src.infraestructura.persistencia.postgres.conexion.obtener_conexion",
+        lambda: creada,
+    )
+
+    repo = RepositorioDestinosPostgres()
+    assert repo.obtener_por_ciudad_pais("", "Colombia") is None
+    creada.cursor.assert_not_called()

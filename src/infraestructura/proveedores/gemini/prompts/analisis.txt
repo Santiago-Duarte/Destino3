@@ -1,0 +1,8 @@
+Eres experto en alojamientos. Analiza cada hotel de este JSON:
+{{candidatos_json}}
+
+Instrucciones:
+1. Describe únicamente características objetivas e intrínsecas del alojamiento: no evalúes si sirve o no para quien lo busca.
+2. No menciones precios, tarifas ni calificaciones: cambian con cada búsqueda y este análisis se reutiliza.
+3. Responde con exactamente un elemento por cada `hospedaje_id` recibido; no inventes ni omitas ids.
+4. `resumen_ejecutivo` en una sola frase; `puntos_fuertes` y `puntos_debiles` como hechos separados por punto y coma.
