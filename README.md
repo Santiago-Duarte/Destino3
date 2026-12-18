@@ -134,8 +134,10 @@ La IA interpreta la intención y el código solo valida las invariantes.
 - Si la frase pide una distancia máxima ("a menos de 1 km del centro"), se aplica
   como filtro duro y se muestra en el resumen.
 - El destino es obligatorio, pero el país es opcional.
-- La conversación vive en `src/conversacion` y no usa `input()` ni `print()`; la
-  CLI es solo un adaptador, así que una web puede reutilizar el mismo motor.
+- La conversación vive en `src/aplicacion/servicios/conversacion.py` y
+  `src/aplicacion/servicios/aplicar_respuesta.py`; no usa `input()` ni `print()`.
+  La CLI (`src/cli/`) es solo un adaptador de entrada/salida, así que una web
+  puede reutilizar el mismo motor.
 
 Con `--help` puedes ver la ayuda del comando:
 
@@ -172,11 +174,15 @@ no rutas reales.
 pytest
 ```
 
-Las pruebas de integración usan PostgreSQL y se omiten si no hay conexión. En CI o cuando quieras exigir la base:
+Las pruebas de integración usan PostgreSQL y se omiten por defecto. En CI o cuando
+quieras exigir la base:
 
 ```bash
 REQUIRE_DB_TESTS=1 pytest
 ```
+
+Si `REQUIRE_DB_TESTS=1` está activo y no hay conexión, la suite falla con un error
+explícito en lugar de omitir pruebas.
 
 Calidad estática:
 
@@ -189,27 +195,30 @@ mypy src
 
 El proyecto sigue una arquitectura hexagonal (puertos y adaptadores). La regla
 de dependencias es `presentacion -> aplicacion -> dominio`; `infraestructura`
-implementa los puertos y solo `main.py` conoce las implementaciones concretas.
+implementa los puertos de salida y el contenedor de composición es el único
+lugar que conoce las implementaciones concretas.
 
 ```text
 src/
   dominio/         entidades, objetos de valor, servicios y excepciones puros
-  aplicacion/      puertos (entrada/salida), DTOs y casos de uso
-  infraestructura/ adaptadores: PostgreSQL, SerpAPI, Gemini, Nominatim, reloj
-                   y el contenedor de composición
-  presentacion/    frontera de la CLI
+  aplicacion/      puertos (entrada/salida), DTOs, casos de uso, servicios de
+                   aplicación y presentación independiente de la CLI
+  infraestructura/ adaptadores PostgreSQL, SerpAPI, Gemini y Nominatim;
+                   contenedor de composición en configuracion/contenedor.py
+  cli/             adaptador de entrada/salida de la línea de comandos
   main.py          composition root y arranque
-  config/          settings y conexión a PostgreSQL (legacy)
-  models/          modelos legacy + contratos Pydantic para Gemini (fachada)
-  repositories/    acceso a datos y transacciones (adaptado por infraestructura)
-  services/        SerpAPI, Gemini, interpretación y evaluación (adaptado)
-  orchestrator/    fachada transitoria sobre el caso de uso
+  config/          settings y conexión a PostgreSQL
 sql/               esquema, creación de bases y migraciones
-test/              dominio, aplicacion, infraestructura, presentacion, integracion
+test/              dominio, aplicacion, infraestructura, cli, integracion y arquitectura
 ```
 
-`test/arquitectura/` vigila que `dominio/` no importe frameworks ni `src.config`
-y que `aplicacion/` no importe infraestructura.
+Los esquemas Pydantic de salida estructurada viven únicamente en
+`src/infraestructura/proveedores/gemini/schemas.py`; el dominio y la aplicación
+no dependen de Pydantic ni de `src.config`.
+
+`test/arquitectura/test_reglas_dependencia.py` vigila que `dominio/` no importe
+frameworks ni `src.config` y que `aplicacion/` no importe infraestructura,
+incluidas las importaciones dinámicas (`importlib`/`__import__`).
 
 ## Configuración
 

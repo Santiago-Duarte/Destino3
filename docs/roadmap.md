@@ -14,8 +14,10 @@ El flujo actual funciona de punta a punta (frase → interpretación → SerpAPI
 análisis IA → ranking → top 3), pero había tres limitaciones concretas que condicionaban la
 precisión:
 
-1. **Fechas fijas.** `consultar_serpapi()` en `src/services/buscador_serpapi.py` usa
-   “hoy + 7 días” con 2 noches (comentario `RF-3`). El usuario nunca elige cuándo viaja.
+1. **Fechas fijas.** El buscador original (`consultar_serpapi()` en el antiguo
+   `src/services/buscador_serpapi.py`, hoy
+   `src/infraestructura/proveedores/serpapi/adaptador_proveedor_hoteles.py`) usaba
+   “hoy + 7 días” con 2 noches (comentario `RF-3`). El usuario nunca elegía cuándo viajaba.
 2. **Cercanía sin verificar.** “Cerca del metro” lo juzga el LLM leyendo solo `direccion`
    como texto libre. No hay coordenadas ni cálculo de distancia.
 3. **Precio ambiguo.** Históricamente se usaba `rate_per_night.extracted_lowest` en USD,
@@ -51,10 +53,13 @@ Sin esto, todo lo demás compara hoteles en fechas que el usuario no eligió.
 asume como 2 adultos, 0 niños y sin mascotas, también visible en el resumen. La IA
 resuelve las fechas relativas; el código solo valida.
 
-**Implementación:** `src/conversacion/fechas.py` (validación), `src/conversacion/motor.py`
-(conversación), `src/services/interpretador_ia.py` (salida del modelo) y
-`src/models/busqueda.py` (especificación). SerpAPI recibe `check_in_date`,
-`check_out_date`, `adults`, `children` y, si aplica, `amenities=19` (Pet-friendly).
+**Implementación:** `src/dominio/servicios/fechas.py` (validación y política de
+fechas), `src/aplicacion/servicios/conversacion.py` y
+`src/aplicacion/servicios/aplicar_respuesta.py` (conversación),
+`src/infraestructura/proveedores/gemini/adaptador_interpretador.py` (salida del
+modelo) y `src/dominio/entidades/criterios_busqueda.py` (criterios). SerpAPI recibe
+`check_in_date`, `check_out_date`, `adults`, `children` y, si aplica,
+`amenities=19` (Pet-friendly).
 
 ---
 
@@ -130,9 +135,14 @@ comportamiento observable (tests de caracterización y golden de CLI).
 Reglas que se mantienen:
 
 - `dominio/` no importa frameworks, SDKs, drivers, `os` ni `src.config`.
-- `aplicacion/` solo conoce dominio y sus propios puertos.
-- `infraestructura/` traduce entre el dominio y los modelos legacy (mapeadores).
-- `main.py` es el único punto que instancia adaptadores concretos.
+- `aplicacion/` solo conoce dominio y sus propios puertos; no importa
+  infraestructura ni `src.config`.
+- `infraestructura/` implementa los puertos y traduce hacia proveedores externos;
+  Pydantic se usa solo en `src/infraestructura/proveedores/gemini/schemas.py`.
+- `infraestructura/configuracion/contenedor.py` es el composition root; `main.py`
+  solo invoca sus fábricas.
+- Las pruebas de integración usan PostgreSQL real y se exigen con
+  `REQUIRE_DB_TESTS=1 pytest`.
 
 ---
 
